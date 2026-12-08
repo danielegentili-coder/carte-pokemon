@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#d63b3b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Le mie carte">
+  <title>Le mie carte</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Le mie carte</h1>
+    <button id="back" class="back" hidden aria-label="Indietro">‹ Indietro</button>
+  </header>
+
+  <main id="view"></main>
+
+  <nav class="tabs">
+    <button data-tab="collezione" class="active"><span>📚</span>Collezione</button>
+    <button data-tab="catalogo"><span>🔎</span>Catalogo</button>
+    <button data-tab="aggiungi"><span>✍️</span>A mano</button>
+    <button data-tab="backup"><span>💾</span>Backup</button>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <dialog id="cardDialog"></dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
