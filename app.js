@@ -389,6 +389,9 @@ function openCard(rec, card, after) {
       <div class="stepper"><button id="minus">−</button><b id="qn">${qty}</b><button id="plus">+</button></div>
       <label>Note (condizione, variante, reverse…)</label>
       <textarea id="note" rows="2">${esc(rec.note || '')}</textarea>
+      <label>${rec.photo ? 'Cambia la tua foto' : 'Aggiungi una tua foto (se l\'immagine manca o è diversa)'}</label>
+      <input type="file" id="photo" accept="image/*">
+      ${rec.photo ? '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rmPhoto"> Togli la mia foto</label>' : ''}
       <div class="row" style="margin-top:12px">
         <button class="btn secondary" id="cancel">Chiudi</button>
         <button class="btn" id="save">Salva</button>
@@ -399,7 +402,11 @@ function openCard(rec, card, after) {
   $('#cancel', dlg).onclick = () => dlg.close();
   $('#save', dlg).onclick = async () => {
     const wasOwned = owned.has(rec.key);
-    await saveOwned({ ...rec, qty, note: $('#note', dlg).value.trim() });
+    const f = $('#photo', dlg).files[0];
+    let photo = rec.photo || null;
+    if ($('#rmPhoto', dlg)?.checked) photo = null;
+    if (f) photo = await shrinkPhoto(f);
+    await saveOwned({ ...rec, qty, note: $('#note', dlg).value.trim(), photo });
     dlg.close();
     toast(qty ? `Salvata (${qty})` : wasOwned ? 'Tolta dalla collezione' : 'Nessuna copia: non salvata');
     after && after();
