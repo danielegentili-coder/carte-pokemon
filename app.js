@@ -93,13 +93,13 @@ async function getSets(lang, force) {
   return Array.isArray(sets) ? sets : [];
 }
 
-async function getSet(lang, setId) {
-  const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 30);
+async function getSet(lang, setId, force = false) {
+  const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 7, force);
   const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
   const fb = FALLBACK[lang];
   if (fb && cards.some((c) => !c.image || !c.name)) {
     try {
-      const other = await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 30);
+      const other = await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 7, force);
       const byNum = new Map((other.cards || []).map((c) => [c.localId, c]));
       for (const c of cards) {
         const j = byNum.get(c.localId);
@@ -278,12 +278,12 @@ async function renderCatalog(force = false) {
   draw();
 }
 
-async function renderSet(lang, setId) {
+async function renderSet(lang, setId, force = false) {
   setTitle(setId, true);
   view.innerHTML = '<div class="muted">Carico le carte…</div>';
   let set;
   try {
-    set = await getSet(lang, setId);
+    set = await getSet(lang, setId, force);
   } catch (e) {
     view.innerHTML = `<div class="box">Non riesco a scaricare questa espansione (${esc(e.message)}). Riprova quando sei connessa.</div>`;
     return;
@@ -310,7 +310,9 @@ async function renderSet(lang, setId) {
     </div>
     ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="muted">Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</p>` : ''}
     ${!cards.length ? '<div class="empty">Il catalogo non ha ancora le carte di questa espansione. Puoi aggiungerle dalla scheda <b>A mano</b>.</div>' : ''}
-    <div class="grid" id="grid"></div>`;
+    <div class="grid" id="grid"></div>
+    <p style="text-align:center;margin-top:16px"><button class="btn secondary small" id="refreshSet">Aggiorna questa espansione</button></p>`;
+  $('#refreshSet').onclick = () => renderSet(lang, setId, true);
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
   const shown = cards.filter((c) => {
