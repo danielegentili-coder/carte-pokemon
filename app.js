@@ -9,8 +9,10 @@ const LANGS = [
   { code: 'zh-cn', flag: '🇨🇳', label: 'Cinese sempl.' },
   { code: 'ko', flag: '🇰🇷', label: 'Coreano' },
 ];
-// Lingue che usano gli stessi codici set/numeri giapponesi: se manca l'immagine uso quella JP
-const JP_FALLBACK = new Set(['ko', 'zh-tw']);
+// Se manca l'immagine in una lingua uso quella di una lingua "sorella" con gli stessi codici set/numeri
+const FALLBACK = { it: 'en', ko: 'ja', 'zh-tw': 'ja' };
+const FB_LABEL = { en: 'EN', ja: 'JP' };
+const FB_NAME = { en: 'inglese', ja: 'giapponese' };
 const DAY = 86400000;
 const BACKUP_FORMAT = 'le-mie-carte';
 
@@ -94,14 +96,15 @@ async function getSets(lang, force) {
 async function getSet(lang, setId) {
   const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 30);
   const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
-  if (JP_FALLBACK.has(lang) && cards.some((c) => !c.image || !c.name)) {
+  const fb = FALLBACK[lang];
+  if (fb && cards.some((c) => !c.image || !c.name)) {
     try {
-      const jp = await getJSON(`/ja/sets/${encodeURIComponent(setId)}`, 30);
-      const byNum = new Map((jp.cards || []).map((c) => [c.localId, c]));
+      const other = await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 30);
+      const byNum = new Map((other.cards || []).map((c) => [c.localId, c]));
       for (const c of cards) {
         const j = byNum.get(c.localId);
         if (!j) continue;
-        if (!c.image && j.image) { c.image = j.image; c.imageLang = 'ja'; }
+        if (!c.image && j.image) { c.image = j.image; c.imageLang = fb; }
         if (!c.name && j.name) c.name = j.name;
       }
     } catch { /* nessun set giapponese corrispondente */ }
@@ -174,7 +177,7 @@ function tileHTML(c, rec) {
     <div class="tile${q ? ' owned' : ''}" data-id="${esc(c.id)}">
       <div class="img${src ? ' has' : ''}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(c.name || c.localId)}</div>
       ${q ? `<div class="qty">${q}</div>` : ''}
-      ${c.imageLang && c.imageLang !== c.lang && c.imageLang === 'ja' && !(rec && rec.photo) ? '<div class="fb">JP</div>' : ''}
+      ${c.imageLang && c.imageLang !== c.lang && FB_LABEL[c.imageLang] && !(rec && rec.photo) ? `<div class="fb">${FB_LABEL[c.imageLang]}</div>` : ''}
       <div class="cap">${esc(c.localId ? c.localId + ' · ' : '')}${esc(c.name || '')}</div>
     </div>`;
 }
@@ -289,6 +292,11 @@ async function renderSet(lang, setId) {
   const filt = state.setFilter || 'tutte';
   const cards = set.cards.map((c) => ({ ...c, lang })).sort((a, b) => numSort(a.localId, b.localId));
   const have = cards.filter((c) => owned.has(ownKey(lang, c.id))).length;
+  // carte già salvate senza immagine: se ora ne abbiamo una (anche di ripiego) la aggiungo
+  for (const c of cards) {
+    const r = owned.get(ownKey(lang, c.id));
+    if (r && !r.image && c.image) saveOwned({ ...r, image: c.image, imageLang: c.imageLang });
+  }
   const pct = cards.length ? Math.round((have / cards.length) * 100) : 0;
 
   view.innerHTML = `
@@ -300,7 +308,7 @@ async function renderSet(lang, setId) {
     <div class="langs">
       ${['tutte', 'possedute', 'mancanti'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}
     </div>
-    ${cards.some((c) => c.imageLang === 'ja') && lang !== 'ja' ? '<p class="muted">Le immagini con “JP” sono della versione giapponese, perché manca quella in questa lingua.</p>' : ''}
+    ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="muted">Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</p>` : ''}
     ${!cards.length ? '<div class="empty">Il catalogo non ha ancora le carte di questa espansione. Puoi aggiungerle dalla scheda <b>A mano</b>.</div>' : ''}
     <div class="grid" id="grid"></div>`;
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
@@ -377,7 +385,7 @@ function openCard(rec, card, after) {
       ${src ? `<img class="big" src="${esc(src)}" alt="">` : ''}
       <b>${esc(rec.name || rec.localId || 'Carta')}</b>
       <div class="muted">${l.flag} ${l.label} · ${esc(rec.setName || rec.setId || '')} · n° ${esc(rec.localId || '?')}${rec.custom ? ' · aggiunta a mano' : ''}</div>
-      ${rec.imageLang === 'ja' && rec.lang !== 'ja' && !rec.photo ? '<div class="muted">Immagine della versione giapponese</div>' : ''}
+      ${rec.imageLang && rec.imageLang !== rec.lang && FB_NAME[rec.imageLang] && !rec.photo ? `<div class="muted">Immagine della versione ${FB_NAME[rec.imageLang]}</div>` : ''}
       <div class="stepper"><button id="minus">−</button><b id="qn">${qty}</b><button id="plus">+</button></div>
       <label>Note (condizione, variante, reverse…)</label>
       <textarea id="note" rows="2">${esc(rec.note || '')}</textarea>
