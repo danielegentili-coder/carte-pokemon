@@ -158,6 +158,27 @@ function toast(msg, ms = 2200) {
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms);
 }
+const icon = (id, cls = 'i') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
+const loading = (t) => `<div class="loading"><span class="spin"></span>${esc(t)}</div>`;
+// Disegno per gli stati vuoti: tre carte a ventaglio
+const EMPTY_ART = `<svg class="art" viewBox="0 0 132 112" fill="none">
+  <rect x="18" y="20" width="52" height="72" rx="7" transform="rotate(-12 44 56)" fill="var(--bg-2)" stroke="var(--line-2)"/>
+  <rect x="62" y="20" width="52" height="72" rx="7" transform="rotate(12 88 56)" fill="var(--bg-2)" stroke="var(--line-2)"/>
+  <rect x="40" y="12" width="52" height="74" rx="7" fill="var(--surface)" stroke="var(--line-2)"/>
+  <circle cx="66" cy="49" r="13" fill="none" stroke="var(--accent)" stroke-width="3"/>
+  <path d="M53 49h26" stroke="var(--accent)" stroke-width="3"/><circle cx="66" cy="49" r="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="3"/>
+</svg>`;
+function emptyHTML(title, text, btns = '') {
+  return `<div class="empty">${EMPTY_ART}<h3>${title}</h3><p>${text}</p>${btns ? `<div class="btns">${btns}</div>` : ''}</div>`;
+}
+function goTab(tab) { document.querySelector(`.tabs button[data-tab="${tab}"]`).click(); }
+function updateWishDot() {
+  const b = document.querySelector('.tabs button[data-tab="wishlist"]');
+  let d = b.querySelector('.dot');
+  if (!wish.size) { d?.remove(); return; }
+  if (!d) { d = document.createElement('span'); d.className = 'dot'; b.appendChild(d); }
+  d.textContent = wish.size;
+}
 const numSort = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
 
 /* ============ Stato e navigazione ============ */
@@ -170,6 +191,11 @@ const state = {
 
 function setTitle(t, canBack) {
   $('#title').textContent = t;
+  // larghezza "visiva": i caratteri giapponesi/cinesi/coreani valgono doppio
+  const w = [...String(t)].reduce((n, ch) => n + (/[\u2E80-\uFFEF]/.test(ch) ? 2 : 1), 0);
+  $('#title').classList.toggle('long', w > 18);
+  $('#title').classList.toggle('xlong', w > 28);
+  document.title = t + ' · Le mie carte';
   $('#back').hidden = !canBack;
 }
 $('#back').onclick = () => { state.stack.pop(); render(); };
@@ -198,7 +224,7 @@ function langChips(current, onPick, withAll) {
   for (const l of all) {
     const b = document.createElement('button');
     b.className = 'chip' + (l.code === current ? ' active' : '');
-    b.textContent = `${l.flag} ${l.label}`;
+    b.innerHTML = `<span class="flag">${l.flag}</span>${esc(l.label)}`;
     b.onclick = () => onPick(l.code);
     wrap.appendChild(b);
   }
@@ -213,9 +239,9 @@ function tileHTML(c, rec, wished) {
     <div class="tile${q ? ' owned' : ''}" data-id="${esc(c.id)}">
       <div class="img${src ? ' has' : ''}" data-alt="${esc(alt)}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(alt)}</div>
       ${q ? `<div class="qty">${q}</div>` : ''}
-      ${wished && !q ? '<div class="wish">⭐</div>' : ''}
+      ${wished && !q ? `<div class="wish">${icon('star-fill')}</div>` : ''}
       ${c.imageLang && c.imageLang !== c.lang && FB_LABEL[c.imageLang] && !(rec && rec.photo) ? `<div class="fb">${FB_LABEL[c.imageLang]}</div>` : ''}
-      <div class="cap">${esc(c.localId ? c.localId + ' · ' : '')}${esc(c.name || '')}</div>
+      <div class="cap">${c.localId ? `<b>${esc(c.localId)}</b> ` : ''}${esc(c.name || '')}</div>
     </div>`;
 }
 
@@ -242,10 +268,12 @@ function renderCollection() {
     const q = (state.colQ || '').trim().toLowerCase();
     const items = list.filter((r) => !q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q)));
     if (!all.length) {
-      out.innerHTML = `<div class="empty">Ancora nessuna carta.<br>Vai su <b>Catalogo</b> per sceglierle, oppure aggiungile <b>A mano</b>.</div>`;
+      out.innerHTML = emptyHTML('Inizia la collezione', 'Sfoglia le espansioni nel catalogo e tocca le carte che hai. Se una carta non c\'è, aggiungila a mano.',
+        `<button class="btn" data-go="catalogo">${icon('search')}Apri il catalogo</button><button class="btn secondary" data-go="aggiungi">Aggiungi a mano</button>`);
+      out.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => goTab(b.dataset.go); });
       return;
     }
-    if (!items.length) { out.innerHTML = '<div class="empty">Nessuna carta trovata.</div>'; return; }
+    if (!items.length) { out.innerHTML = emptyHTML('Nessun risultato', 'Prova con un altro nome, numero o espansione.'); return; }
     const groups = new Map();
     for (const r of items) {
       const g = `${r.lang}|${r.setId || r.setName || '—'}`;
@@ -256,7 +284,7 @@ function renderCollection() {
     out.innerHTML = keys.map((g) => {
       const rs = groups.get(g).sort((a, b) => numSort(a.localId, b.localId));
       const l = langInfo(rs[0].lang);
-      return `<h3 style="margin:16px 4px 0;font-size:15px">${l.flag} ${esc(rs[0].setName || rs[0].setId || 'Senza set')} <span class="muted">(${rs.length})</span></h3>
+      return `<div class="section-h"><span>${l.flag}</span><span class="grow">${esc(rs[0].setName || rs[0].setId || 'Senza set')}</span><span class="badge grey">${rs.length}</span></div>
         <div class="grid">${rs.map((r) => tileHTML({ id: r.key, lang: r.lang, localId: r.localId, name: r.name, image: r.image, imageLang: r.imageLang }, r)).join('')}</div>`;
     }).join('');
     out.querySelectorAll('.tile').forEach((t) => {
@@ -276,7 +304,7 @@ function renderWishlist() {
   const all = [...wish.values()];
   const list = all.filter((r) => state.colLang === 'all' || r.lang === state.colLang);
   view.innerHTML = `
-    <div class="stats">
+    <div class="stats" style="--n:2">
       <div class="stat"><b>${list.length}</b><span>carte desiderate</span></div>
       <div class="stat"><b>${new Set(list.map((r) => r.lang + '|' + (r.setId || r.setName))).size}</b><span>espansioni</span></div>
     </div>
@@ -287,20 +315,23 @@ function renderWishlist() {
   const draw = () => {
     const q = (state.wishQ || '').trim().toLowerCase();
     if (!all.length) {
-      out.innerHTML = `<div class="empty">La wishlist è vuota.<br>Apri una carta dal <b>Catalogo</b> e tocca <b>⭐ Aggiungi alla wishlist</b>.</div>`;
+      out.innerHTML = emptyHTML('La wishlist è vuota', 'Apri una carta dal catalogo e tocca “Aggiungi alla wishlist”. Quando la trovi e la segni, esce da sola dalla lista.',
+        `<button class="btn" data-go="catalogo">${icon('search')}Apri il catalogo</button>`);
+      out.querySelector('[data-go]').onclick = () => goTab('catalogo');
       return;
     }
     const items = list.filter((r) => !q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q)))
       .sort((a, b) => (a.lang + (a.setName || '')).localeCompare(b.lang + (b.setName || '')) || numSort(a.localId, b.localId));
-    if (!items.length) { out.innerHTML = '<div class="empty">Nessuna carta trovata.</div>'; return; }
-    out.innerHTML = `<ul class="list">${items.map((r) => {
+    if (!items.length) { out.innerHTML = emptyHTML('Nessun risultato', 'Prova con un altro nome, numero o espansione.'); return; }
+    out.innerHTML = `<ul class="list cards">${items.map((r) => {
       const l = langInfo(r.lang);
       const src = img(r.image);
       return `<li class="tap" data-id="${esc(r.key)}">
         ${src ? `<img class="thumb" loading="lazy" src="${esc(src)}" alt="" onerror="this.style.visibility='hidden'">` : '<span class="thumb"></span>'}
-        <div class="grow"><div>${esc(r.name || r.localId || 'Carta')}</div>
+        <div class="grow"><div class="t">${esc(r.name || r.localId || 'Carta')}</div>
         <div class="sub">${l.flag} ${esc(r.setName || r.setId || '')}${r.localId ? ' · n° ' + esc(r.localId) : ''}</div>
-        ${r.note ? `<div class="sub">📝 ${esc(r.note)}</div>` : ''}</div>
+        ${r.note ? `<div class="sub" style="color:var(--ink-2)">${esc(r.note)}</div>` : ''}</div>
+        ${icon('chev', 'i chev')}
       </li>`;
     }).join('')}</ul>`;
     out.querySelectorAll('li').forEach((li) => {
@@ -315,9 +346,11 @@ function renderWishlist() {
 async function renderCatalog(force = false) {
   setTitle('Catalogo', false);
   view.innerHTML = `
-    <input type="search" id="q" placeholder="Cerca espansione…" value="${esc(state.catQ || '')}">
-    <button class="btn secondary small" id="findCard" style="margin-top:8px">🔎 Cerca una carta per nome</button>
-    <div id="out" class="muted" style="margin-top:10px">Carico le espansioni…</div>`;
+    <div class="row">
+      <input type="search" id="q" placeholder="Cerca espansione" value="${esc(state.catQ || '')}">
+      <button class="btn secondary small" id="findCard" style="flex:none;height:46px;border-radius:14px">${icon('cards')}Per nome</button>
+    </div>
+    <div id="out">${loading('Carico le espansioni…')}</div>`;
   view.insertBefore(langChips(state.lang, (c) => { state.lang = c; localStorage.setItem('lang', c); render(); }), view.firstChild);
   $('#findCard').onclick = () => push(renderCardSearch);
 
@@ -326,7 +359,7 @@ async function renderCatalog(force = false) {
   try {
     sets = await getSets(lang, force);
   } catch (e) {
-    $('#out').innerHTML = `<div class="box">Non riesco a scaricare il catalogo (${esc(e.message)}). Serve la connessione la prima volta; dopo funziona anche offline.<br><button class="btn small" id="retry" style="margin-top:8px">Riprova</button></div>`;
+    $('#out').innerHTML = emptyHTML('Catalogo non raggiungibile', `Serve la connessione la prima volta; dopo funziona anche offline. <span class="muted">(${esc(e.message)})</span>`, `<button class="btn" id="retry">${icon('refresh')}Riprova</button>`);
     $('#retry').onclick = () => renderCatalog(true);
     return;
   }
@@ -340,18 +373,18 @@ async function renderCatalog(force = false) {
   const draw = () => {
     const q = (state.catQ || '').trim().toLowerCase();
     const list = sets.filter((s) => !q || s.name?.toLowerCase().includes(q) || s.id.toLowerCase().includes(q));
-    if (!list.length) { out.innerHTML = '<div class="empty">Nessuna espansione trovata.</div>'; return; }
-    out.className = '';
+    if (!list.length) { out.innerHTML = emptyHTML('Nessuna espansione', 'Prova con un altro nome o codice.'); return; }
     out.innerHTML = `<ul class="list">${list.map((s) => {
       const have = ownedBySet.get(s.id) || 0;
       const tot = s.cardCount?.total || s.cardCount?.official || 0;
       return `<li class="tap" data-id="${esc(s.id)}">
-        ${s.logo ? `<img class="logo" loading="lazy" src="${esc(s.logo)}.webp" alt="" onerror="this.style.visibility='hidden'">` : '<span class="logo" style="width:56px"></span>'}
-        <div class="grow"><div>${esc(s.name || s.id)}</div><div class="sub">${esc(s.id)}${tot ? ` · ${tot} carte` : ''}</div></div>
+        <div class="logo mono"><span>${esc(s.id)}</span>${s.logo ? `<img loading="lazy" src="${esc(s.logo)}.webp" alt="" onload="this.parentNode.classList.add('ok')" onerror="this.remove()">` : ''}</div>
+        <div class="grow"><div class="t">${esc(s.name || s.id)}</div><div class="sub">${esc(s.id)}${tot ? ` · ${tot} carte` : ''}</div></div>
         ${have ? `<span class="badge">${have}${tot ? '/' + tot : ''}</span>` : ''}
+        ${icon('chev', 'i chev')}
       </li>`;
     }).join('')}</ul>
-    <p class="muted" style="text-align:center"><button class="btn secondary small" id="refresh">Aggiorna elenco espansioni</button></p>`;
+    <p class="center"><button class="btn ghost small" id="refresh">${icon('refresh')}Aggiorna elenco espansioni</button></p>`;
     out.querySelectorAll('li').forEach((li) => { li.onclick = () => push(() => renderSet(lang, li.dataset.id)); });
     $('#refresh').onclick = () => renderCatalog(true);
   };
@@ -361,12 +394,12 @@ async function renderCatalog(force = false) {
 
 async function renderSet(lang, setId, force = false) {
   setTitle(setId, true);
-  view.innerHTML = '<div class="muted">Carico le carte…</div>';
+  view.innerHTML = loading('Carico le carte…');
   let set;
   try {
     set = await getSet(lang, setId, force);
   } catch (e) {
-    view.innerHTML = `<div class="box">Non riesco a scaricare questa espansione (${esc(e.message)}). Riprova quando sei connessa.</div>`;
+    view.innerHTML = emptyHTML('Espansione non raggiungibile', `Riprova quando sei connessa. <span class="muted">(${esc(e.message)})</span>`);
     return;
   }
   setTitle(set.name || setId, true);
@@ -381,18 +414,23 @@ async function renderSet(lang, setId, force = false) {
   const pct = cards.length ? Math.round((have / cards.length) * 100) : 0;
 
   view.innerHTML = `
-    <div class="box">
-      <div class="row"><div>${langInfo(lang).flag} <b>${esc(set.name || setId)}</b><div class="muted">${esc(set.serie?.name || '')} ${set.releaseDate ? '· ' + esc(set.releaseDate) : ''}</div></div>
-      <div style="flex:0;text-align:right"><b>${have}/${cards.length}</b><div class="muted">${pct}%</div></div></div>
-      <div class="progress"><div style="width:${pct}%"></div></div>
+    <div class="hero">
+      <div class="ring"><svg viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="27"/><circle class="fgc" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="${(169.6 * (1 - pct / 100)).toFixed(1)}"/></svg><span>${pct}%</span></div>
+      <div class="grow">
+        <div class="big">${have}<small> / ${cards.length}</small></div>
+        <div class="meta">${langInfo(lang).flag} ${esc(set.serie?.name || '')}${set.releaseDate ? ' · ' + esc(new Date(set.releaseDate).toLocaleDateString('it-IT', { month: 'short', year: 'numeric' })) : ''}</div>
+      </div>
     </div>
     <div class="langs">
-      ${['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}
+      ${(() => {
+        const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
+        return ['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)} <span class="n">${n[f]}</span></button>`).join('');
+      })()}
     </div>
-    ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="muted">Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</p>` : ''}
-    ${!cards.length ? '<div class="empty">Il catalogo non ha ancora le carte di questa espansione. Puoi aggiungerle dalla scheda <b>A mano</b>.</div>' : ''}
+    ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="note">${icon('info')}<span>Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</span></p>` : ''}
+    ${!cards.length ? emptyHTML('Carte non ancora in catalogo', 'Il catalogo non ha l\'elenco di questa espansione. Puoi aggiungere le carte dalla scheda “A mano”.') : ''}
     <div class="grid" id="grid"></div>
-    <p style="text-align:center;margin-top:16px"><button class="btn secondary small" id="refreshSet">Aggiorna questa espansione</button></p>`;
+    <p class="center" style="margin-top:24px"><button class="btn ghost small" id="refreshSet">${icon('refresh')}Aggiorna questa espansione</button></p>`;
   $('#refreshSet').onclick = () => renderSet(lang, setId, true);
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
@@ -420,25 +458,24 @@ async function renderCardSearch() {
   const lang = state.lang;
   setTitle('Cerca carta', true);
   view.innerHTML = `
-    <div class="muted">${langInfo(lang).flag} Ricerca tra le carte in ${langInfo(lang).label.toLowerCase()}</div>
-    <input type="search" id="cq" placeholder="Nome del Pokémon (almeno 2 lettere)" value="${esc(state.cardQ || '')}" style="margin-top:8px">
-    <div id="out" class="muted" style="margin-top:10px">Carico l'elenco delle carte (la prima volta può volerci un po')…</div>`;
+    <input type="search" id="cq" placeholder="Nome del Pokémon (almeno 2 lettere)" value="${esc(state.cardQ || '')}">
+    <p class="note">${icon('info')}<span>Ricerca tra le carte in ${langInfo(lang).flag} ${langInfo(lang).label.toLowerCase()}. Cambia lingua dal catalogo.</span></p>
+    <div id="out">${loading('Carico l\'elenco delle carte…')}</div>`;
   let cards = null;
   $('#cq').oninput = (e) => { state.cardQ = e.target.value; if (cards) draw(); };
   try {
     cards = await getJSON(`/${lang}/cards`, 14);
   } catch (e) {
-    $('#out').textContent = `Non riesco a scaricare l'elenco (${e.message}).`;
+    $('#out').innerHTML = emptyHTML('Elenco non raggiungibile', `Riprova quando sei connessa. <span class="muted">(${esc(e.message)})</span>`);
     return;
   }
   if (!$('#cq')) return;
   const out = $('#out');
-  out.className = '';
   const draw = () => {
     const q = (state.cardQ || '').trim().toLowerCase();
     if (q.length < 2) { out.innerHTML = ''; return; }
     const res = cards.filter((c) => (c.name || '').toLowerCase().includes(q)).slice(0, 120);
-    if (!res.length) { out.innerHTML = '<div class="empty">Nessuna carta trovata.</div>'; return; }
+    if (!res.length) { out.innerHTML = emptyHTML('Nessuna carta trovata', 'Controlla il nome: va scritto nella lingua scelta.'); return; }
     out.innerHTML = `<div class="grid">${res.map((c) => tileHTML({ ...c, lang, imageLang: c.image ? lang : null }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)))).join('')}</div>`;
     out.querySelectorAll('.tile').forEach((t) => {
       t.onclick = async () => {
@@ -469,27 +506,29 @@ function openCard(rec, card, after) {
   const l = langInfo(rec.lang);
   dlg.innerHTML = `
     <div class="dlg">
-      ${src ? `<img class="big" src="${esc(src)}" alt="">` : ''}
-      <b>${esc(rec.name || rec.localId || 'Carta')}</b>
-      <div class="muted">${l.flag} ${l.label} · ${esc(rec.setName || rec.setId || '')} · n° ${esc(rec.localId || '?')}${rec.custom ? ' · aggiunta a mano' : ''}</div>
-      ${rec.imageLang && rec.imageLang !== rec.lang && FB_NAME[rec.imageLang] && !rec.photo ? `<div class="muted">Immagine della versione ${FB_NAME[rec.imageLang]}</div>` : ''}
-      <div class="stepper"><button id="minus">−</button><b id="qn">${qty}</b><button id="plus">+</button></div>
-      <button class="btn secondary small full wishbtn" id="wishBtn"></button>
-      <div id="wishNoteBox"${wished ? '' : ' hidden'}><label>Nota per la wishlist (prezzo, dove cercarla…)</label>
-      <input type="text" id="wishNote" value="${esc(wish.get(rec.key)?.note || '')}" autocomplete="off"></div>
-      <label>Note (condizione, variante, reverse…)</label>
-      <textarea id="note" rows="2">${esc(rec.note || '')}</textarea>
-      <label>${rec.photo ? 'Cambia la tua foto' : 'Aggiungi una tua foto (se l\'immagine manca o è diversa)'}</label>
-      <input type="file" id="photo" accept="image/*">
-      ${rec.photo ? '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rmPhoto"> Togli la mia foto</label>' : ''}
-      <div class="row" style="margin-top:12px">
-        <button class="btn secondary" id="cancel">Chiudi</button>
-        <button class="btn" id="save">Salva</button>
-      </div>
+      <div class="grab"></div>
+      <button class="x" id="cancel" aria-label="Chiudi">${icon('x')}</button>
+      ${src ? `<div class="art"><img class="big" src="${esc(src)}" alt=""></div>` : ''}
+      <div class="name">${esc(rec.name || rec.localId || 'Carta')}</div>
+      <div class="meta">${l.flag} ${esc(rec.setName || rec.setId || '')} · n° ${esc(rec.localId || '?')}${rec.custom ? ' · aggiunta a mano' : ''}</div>
+      ${rec.imageLang && rec.imageLang !== rec.lang && FB_NAME[rec.imageLang] && !rec.photo ? `<div class="meta fbn">Immagine della versione ${FB_NAME[rec.imageLang]}</div>` : ''}
+      <div class="stepper"><span class="lbl">Copie</span><button id="minus" aria-label="Una in meno">${icon('minus')}</button><b id="qn">${qty}</b><button id="plus" aria-label="Una in più">${icon('plus')}</button></div>
+      <button class="btn secondary wishbtn" id="wishBtn"></button>
+      <div id="wishNoteBox"${wished ? '' : ' hidden'}><label>Nota per la wishlist</label>
+      <input type="text" id="wishNote" placeholder="Prezzo, dove cercarla…" value="${esc(wish.get(rec.key)?.note || '')}" autocomplete="off"></div>
+      <details class="more"${rec.note || rec.photo ? ' open' : ''}>
+        <summary>Note e foto</summary>
+        <label>Note</label>
+        <textarea id="note" rows="2" placeholder="Condizione, variante, reverse…">${esc(rec.note || '')}</textarea>
+        <label>${rec.photo ? 'Cambia la tua foto' : 'La tua foto (se l\'immagine manca o è diversa)'}</label>
+        <input type="file" id="photo" accept="image/*">
+        ${rec.photo ? '<label class="check"><input type="checkbox" id="rmPhoto"> Togli la mia foto</label>' : ''}
+      </details>
+      <div class="actions"><button class="btn" id="save">Salva</button></div>
     </div>`;
   const wishBtn = $('#wishBtn', dlg);
   const drawWish = () => {
-    wishBtn.textContent = wished ? '⭐ Nella wishlist · tocca per togliere' : '☆ Aggiungi alla wishlist';
+    wishBtn.innerHTML = wished ? `${icon('star-fill')}Nella wishlist` : `${icon('star')}Aggiungi alla wishlist`;
     wishBtn.classList.toggle('on', wished);
     $('#wishNoteBox', dlg).hidden = !wished;
   };
@@ -517,12 +556,14 @@ function openCard(rec, card, after) {
     dlg.close();
     let msg = qty ? `Salvata (${qty})` : wasOwned ? 'Tolta dalla collezione' : '';
     if (gotIt) msg += ' · tolta dalla wishlist 🎉';
-    else if (wished && !wasWished) msg = msg ? msg + ' · aggiunta alla wishlist' : 'Aggiunta alla wishlist ⭐';
+    else if (wished && !wasWished) msg = msg ? msg + ' · aggiunta alla wishlist' : 'Aggiunta alla wishlist';
     else if (!wished && wasWished) msg = msg ? msg + ' · tolta dalla wishlist' : 'Tolta dalla wishlist';
     toast(msg || 'Nessuna copia: non salvata');
+    updateWishDot();
     after && after();
   };
   if (rec.qty === 0 && !rec.custom && !wished) { qty = 1; $('#qn', dlg).textContent = qty; } // tocco = "ce l'ho"
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); }; // tocco fuori dalla scheda = chiudi
   dlg.showModal();
 }
 
@@ -530,24 +571,24 @@ function openCard(rec, card, after) {
 function renderManual() {
   setTitle('Aggiungi a mano', false);
   view.innerHTML = `
+    <p class="note" style="margin-top:0">${icon('info')}<span>Per le carte che non trovi nel catalogo, per esempio molte cinesi semplificate o coreane.</span></p>
     <div class="box">
-      <p class="muted" style="margin-top:0">Per le carte che non trovi nel catalogo (per esempio molte cinesi semplificate o coreane).</p>
-      <label>Lingua</label>
+      <label style="margin-top:0">Lingua</label>
       <select id="m_lang">${LANGS.map((l) => `<option value="${l.code}"${l.code === state.lang ? ' selected' : ''}>${l.flag} ${l.label}</option>`).join('')}</select>
-      <label>Espansione (nome o codice, es. CSV1C)</label>
-      <input type="text" id="m_set" list="m_sets" autocomplete="off">
+      <label>Espansione</label>
+      <input type="text" id="m_set" list="m_sets" placeholder="Nome o codice, es. CSV1C" autocomplete="off">
       <datalist id="m_sets">${[...new Set([...owned.values()].map((r) => r.setName).filter(Boolean))].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
       <div class="row">
         <div><label>Numero</label><input type="text" id="m_num" placeholder="001/127" autocomplete="off"></div>
         <div><label>Copie</label><input type="number" id="m_qty" value="1" min="1" inputmode="numeric"></div>
       </div>
       <label>Nome della carta</label>
-      <input type="text" id="m_name" autocomplete="off">
+      <input type="text" id="m_name" placeholder="Pikachu" autocomplete="off">
       <label>Note</label>
-      <input type="text" id="m_note" autocomplete="off">
+      <input type="text" id="m_note" placeholder="Condizione, variante… (facoltativo)" autocomplete="off">
       <label>Foto (facoltativa)</label>
       <input type="file" id="m_photo" accept="image/*">
-      <button class="btn full" id="m_save">Aggiungi alla collezione</button>
+      <button class="btn full" id="m_save" style="margin-top:20px">${icon('plus')}Aggiungi alla collezione</button>
     </div>`;
   $('#m_save').onclick = async () => {
     const lang = $('#m_lang').value;
@@ -595,25 +636,25 @@ function renderBackup() {
   const days = last ? Math.floor((Date.now() - Date.parse(last)) / DAY) : null;
   view.innerHTML = `
     <div class="box">
-      <h2>Esporta</h2>
-      <p class="muted">Salva tutta la collezione (${owned.size} carte) e la wishlist (${wish.size}) in un file. Conservalo in File, iCloud Drive o mandalo via messaggio.</p>
-      <p class="muted">${last ? `Ultimo backup: ${new Date(last).toLocaleDateString('it-IT')}${days >= 30 ? ' <b style="color:var(--red)">· è passato più di un mese!</b>' : ''}` : '<b style="color:var(--red)">Non hai ancora fatto nessun backup.</b>'}</p>
-      <button class="btn full" id="exp">Esporta backup</button>
+      <h2><span class="ic">${icon('up')}</span>Esporta</h2>
+      <p class="muted">Salva la collezione (${owned.size} carte) e la wishlist (${wish.size}) in un file. Conservalo in File, iCloud Drive o mandalo via messaggio.</p>
+      <p class="muted">${last ? `Ultimo backup: <b style="color:var(--ink)">${new Date(last).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' })}</b>${days >= 30 ? ' <span class="warn">· è passato più di un mese</span>' : ''}` : '<span class="warn">Non hai ancora fatto nessun backup.</span>'}</p>
+      <button class="btn full" id="exp">${icon('up')}Esporta backup</button>
     </div>
     <div class="box">
-      <h2>Importa</h2>
+      <h2><span class="ic">${icon('down')}</span>Importa</h2>
       <p class="muted">Carica un file di backup. <b>Unisci</b> aggiunge e aggiorna le carte; <b>Sostituisci</b> cancella la collezione attuale e mette quella del file.</p>
       <input type="file" id="impFile" accept=".json,application/json">
-      <div class="row" style="margin-top:10px">
+      <div class="row" style="margin-top:14px">
         <button class="btn secondary" id="impMerge">Unisci</button>
         <button class="btn secondary" id="impReplace">Sostituisci</button>
       </div>
     </div>
     <div class="box">
-      <h2>Spazio e catalogo</h2>
+      <h2><span class="ic">${icon('db')}</span>Spazio e catalogo</h2>
       <p class="muted" id="storage">…</p>
-      <button class="btn secondary small" id="clearCache">Svuota cache del catalogo</button>
-      <p class="muted">La collezione non viene toccata: si cancellano solo i dati scaricati, che verranno riscaricati quando servono.</p>
+      <p class="muted">Svuotando la cache la collezione non viene toccata: si cancellano solo i dati scaricati, che verranno riscaricati quando servono.</p>
+      <button class="btn secondary small" id="clearCache" style="margin-top:6px">Svuota cache del catalogo</button>
     </div>`;
   $('#exp').onclick = exportBackup;
   $('#impMerge').onclick = () => importBackup(false);
@@ -700,8 +741,18 @@ async function importBackup(replace) {
 (async function start() {
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // Quando esce una nuova versione dell'app la carico subito, senza dover chiudere e riaprire
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
   }
   await loadOwned();
+  updateWishDot();
   render();
 })();

@@ -1,11 +1,11 @@
 // Service worker: app utilizzabile offline e immagini delle carte in cache
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL = `shell-${VERSION}`;
 const IMAGES = 'images-v1';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (e) => {
   // File dell'app: rete se c'è (così gli aggiornamenti arrivano), altrimenti cache
   if (url.origin === self.location.origin) {
     e.respondWith(
-      fetch(e.request)
+      fetch(e.request, { cache: 'no-cache' }) // ricontrolla sempre col server: gli aggiornamenti arrivano subito
         .then((r) => {
           if (r.ok) caches.open(SHELL).then((c) => c.put(e.request, r.clone()));
           return r;
