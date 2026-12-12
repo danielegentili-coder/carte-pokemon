@@ -439,6 +439,15 @@ details.more summary::-webkit-details-marker { display: none; }
 .misslink svg { width: 14px; height: 14px; }
 .misslink:empty { display: none; }
 
+.fa-row { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; }
+.fa-row .chip svg { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.fa-sum { font-size: 13.5px; color: var(--ink-2); font-weight: 600; }
+.fa-box { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
+.fa-box:empty { display: none; }
+.fa-box .sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.fa-box .seg { flex: none; }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 650; text-decoration: underline; }
+
 /* ============ Toast ============ */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);

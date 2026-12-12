@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 17; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 18; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -699,6 +699,67 @@ function identity(m) {
   return [g ? g.k : String(m.r || '').toLowerCase(), who, normIl(m.il)].join('|');
 }
 
+/* ---- Full art: riconosciute dalla rarità, correggibili a mano carta per carta ---- */
+const FA_GROUPS = ['illus', 'sir', 'ultra', 'hyper', 'megahyper', 'shinyultra', 'secret', 'chr', 'csr', 'fat'];
+const FA_RAW = ['shiny rare v', 'shiny rare vmax']; // le V cromatiche di Destino Splendente sono full art
+const FULLART = { k: 'fullart', label: 'Full art', r: [], special: true };
+let faChanged = false; // una correzione fatta nella scheda della carta: le liste delle full art vanno ricalcolate
+let faOv = {};
+try { faOv = JSON.parse(localStorage.getItem('faOv') || '{}'); } catch { faOv = {}; }
+const faBl = (lang) => BASE_LANG[lang] || lang;
+// la correzione vale per la stessa carta in tutte le lingue (stessa "identità")
+const faKeyOf = (m, bl, id) => identity(m) || `c:${bl}:${id}`;
+const faAuto = (m) => { const g = groupOf(m?.r); return !!(g && FA_GROUPS.includes(g.k)) || FA_RAW.includes(String(m?.r || '').toLowerCase()); };
+function faOverride(m, bl, id) { const o = faOv[faKeyOf(m, bl, id)] || faOv[`c:${bl}:${id}`]; return o ? !!o.v : null; }
+function isFullArt(m, bl, id) { const o = faOverride(m, bl, id); return o != null ? o : faAuto(m); }
+function saveFaOv() { localStorage.setItem('faOv', JSON.stringify(faOv)); rarMem.delete('fullart'); localStorage.removeItem('rar:fullart'); }
+function setFullArt(m, bl, id, v) {
+  const k = faKeyOf(m, bl, id);
+  delete faOv[`c:${bl}:${id}`];
+  if (v == null || v === faAuto(m)) delete faOv[k];
+  else faOv[k] = { v: v ? 1 : 0, bl, id, at: Date.now() };
+  saveFaOv();
+}
+// Tutte le full art di tutte le espansioni (unione delle rarità full art + correzioni)
+async function fullArtConcepts(onProgress) {
+  const parts = [...FA_GROUPS.map((k) => RARITY_GROUPS.find((g) => g.k === k)), { k: 'fa:shinyv', label: 'Cromatiche V', r: ['Shiny rare V', 'Shiny rare VMAX'] }];
+  const byK = new Map();
+  let i = 0;
+  for (const g of parts) {
+    i++;
+    let list = rarMem.get(g.k);
+    if (!list) {
+      list = await rarityConcepts(g, (d, t) => onProgress && onProgress(d, t, `${g.label} · ${i}/${parts.length}`));
+      rarMem.set(g.k, list);
+      if (!g.k.startsWith('fa:')) localStorage.setItem('rar:' + g.k, JSON.stringify({ ...summary(list), at: Date.now() }));
+    }
+    for (const c of list) byK.set(c.idk, c);
+  }
+  const lp = await latestPrices();
+  for (const [k, o] of Object.entries(faOv)) {
+    if (!o.v && byK.has(k)) byK.delete(k);
+    if (o.v && !byK.has(k) && o.bl && o.id && o.bl !== 'custom') {
+      const m = await cardMeta(o.bl, o.id).catch(() => null);
+      if (!m) continue;
+      const lang = o.bl === 'en' ? 'it' : o.bl;
+      byK.set(k, { idk: k, members: [{ lang, id: o.id, key: ownKey(lang, o.id), name: m.name, image: m.img, set: m.set, setName: m.setName || '', localId: m.localId, price: priceFromLatest(lp, m) }] });
+    }
+  }
+  // carte senza identità tolte a mano
+  for (const [k, c] of byK) { if (k.startsWith('solo:')) { const m0 = c.members[0]; const o = faOv[`c:${faBl(m0.lang)}:${m0.id}`]; if (o && !o.v) byK.delete(k); } }
+  return finishConcepts([...byK.values()], await ownedIdentities());
+}
+// Quali tra queste carte (collezione o wishlist) sono full art
+async function fullArtKeys(recs) {
+  const out = new Set();
+  await pool(recs, 8, async (r) => {
+    if (r.custom || !r.cardId) { if (faOv[`c:custom:${r.key}`]?.v) out.add(r.key); return; }
+    const m = await cardMeta(r.lang, r.cardId).catch(() => null);
+    if (isFullArt(m, faBl(r.lang), r.cardId)) out.add(r.key);
+  });
+  return out;
+}
+
 // Prezzi di oggi di tutte le carte (dal ramo "prezzi"): { idProduct: [tendenza, holo] in centesimi }
 let latestP;
 function latestPrices() {
@@ -1130,6 +1191,7 @@ function renderCollection() {
       <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.colQ || '')}">
       <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="rarity" class="${sort === 'rarity' ? 'on' : ''}">Rarità</button><button data-sort="value" class="${sort === 'value' ? 'on' : ''}">€</button></div>
     </div>
+    <div class="fa-row"><button class="chip${state.colFA ? ' active' : ''}" id="faOnly">${icon(state.colFA ? 'star-fill' : 'star')}Solo full art</button><span class="fa-sum" id="faSum"></span></div>
     </div>
     <div id="out"></div>`;
   if (mode === 'mine') view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
@@ -1137,11 +1199,24 @@ function renderCollection() {
   view.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { state.colMode = b.dataset.mode; render(); }; });
   if (mode === 'miss') { renderMissing($('#out')); return; }
   view.querySelectorAll('[data-sort]').forEach((b) => { b.onclick = () => { state.colSort = b.dataset.sort; render(); }; });
+  $('#faOnly').onclick = () => { state.colFA = !state.colFA; render(); };
 
   const out = $('#out');
+  let faSet = null;
   const draw = () => {
     const q = (state.colQ || '').trim().toLowerCase();
-    const items = list.filter((r) => !q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q)));
+    let items = list.filter((r) => !q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q)));
+    if (state.colFA && all.length) {
+      if (!faSet) {
+        out.innerHTML = loading('Cerco le full art…');
+        fullArtKeys(list).then((fs) => { faSet = fs; if (document.contains(out)) draw(); });
+        return;
+      }
+      items = items.filter((r) => faSet.has(r.key));
+      const fl = list.filter((r) => faSet.has(r.key));
+      $('#faSum').textContent = `${fl.length} carte · ${fmtEur(fl.reduce((t, r) => t + (cardValue(r) || 0), 0), true)}`;
+      if (!items.length) { out.innerHTML = emptyHTML('Nessuna full art', 'Se una carta è full art ma non è riconosciuta, aprila e segnala come full art.'); return; }
+    }
     if (!all.length) {
       out.innerHTML = emptyHTML('Inizia la collezione', 'Sfoglia le espansioni nel catalogo e tocca le carte che hai. Se una carta non c\'è, aggiungila a mano.',
         `<button class="btn" data-go="catalogo">${icon('search')}Apri il catalogo</button><button class="btn secondary" data-go="aggiungi">Aggiungi a mano</button>`);
@@ -1220,19 +1295,31 @@ function renderWishlist() {
       <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.wishQ || '')}">
       <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="rarity" class="${sort === 'rarity' ? 'on' : ''}">Rarità</button><button data-sort="price" class="${sort === 'price' ? 'on' : ''}">€</button></div>
     </div>
+    <div class="fa-row"><button class="chip${state.wishFA ? ' active' : ''}" id="faOnly">${icon(state.wishFA ? 'star-fill' : 'star')}Solo full art</button><span class="fa-sum" id="faSum"></span></div>
     <div id="out"></div>`;
   view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
   view.querySelectorAll('[data-sort]').forEach((b) => { b.onclick = () => { state.wishSort = b.dataset.sort; render(); }; });
+  $('#faOnly').onclick = () => { state.wishFA = !state.wishFA; render(); };
   const out = $('#out');
+  let faSet = null;
   const draw = () => {
     const q = (state.wishQ || '').trim().toLowerCase();
+    if (state.wishFA && all.length && !faSet) {
+      out.innerHTML = loading('Cerco le full art…');
+      fullArtKeys(list).then((fs) => { faSet = fs; if (document.contains(out)) draw(); });
+      return;
+    }
+    if (faSet) {
+      const fl = list.filter((r) => faSet.has(r.key));
+      $('#faSum').textContent = `${fl.length} carte · ${fmtEur(fl.reduce((t, w) => t + (wishPrice(w) || 0), 0), true)}`;
+    }
     if (!all.length) {
       out.innerHTML = emptyHTML('La wishlist è vuota', 'Apri una carta dal catalogo e tocca “Aggiungi alla wishlist”. Quando la trovi e la segni, esce da sola dalla lista.',
         `<button class="btn" data-go="catalogo">${icon('search')}Apri il catalogo</button>`);
       out.querySelector('[data-go]').onclick = () => goTab('catalogo');
       return;
     }
-    const items = list.filter((r) => !q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q)))
+    const items = list.filter((r) => (!faSet || faSet.has(r.key)) && (!q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q))))
       .sort(sort === 'price'
         ? (a, b) => (wishPrice(b) ?? -1) - (wishPrice(a) ?? -1)
         : (a, b) => (a.lang + (a.setName || '')).localeCompare(b.lang + (b.setName || '')) || numSort(a.localId, b.localId));
@@ -1362,7 +1449,8 @@ async function renderSet(lang, setId, force = false) {
     <div class="langs">
       ${(() => {
         const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
-        return ['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)} <span class="n">${n[f]}</span></button>`).join('');
+        return ['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)} <span class="n">${n[f]}</span></button>`).join('')
+          + `<button class="chip${filt === 'fullart' ? ' active' : ''}" data-f="fullart">Full art</button>`;
       })()}
     </div>
     ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="note">${icon('info')}<span>Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</span></p>` : ''}
@@ -1373,14 +1461,24 @@ async function renderSet(lang, setId, force = false) {
   if ($('#setRarity')) $('#setRarity').onclick = () => push(() => renderRarities({ lang, setId: set.id, setName: set.name }));
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
+  let faIds = null;
+  if (filt === 'fullart') {
+    $('#grid').innerHTML = loading('Cerco le full art di questa espansione…');
+    const metas = new Map();
+    await pool(cards, 8, async (c) => { metas.set(c.id, await cardMeta(lang, c.id).catch(() => null)); });
+    if (!document.contains(view) || state.setFilter !== 'fullart') return;
+    faIds = new Set(cards.filter((c) => isFullArt(metas.get(c.id), faBl(lang), c.id)).map((c) => c.id));
+  }
   const shown = cards.filter((c) => {
     const k = ownKey(lang, c.id);
     const o = owned.has(k);
+    if (faIds) return faIds.has(c.id);
     if (filt === 'wishlist') return wish.has(k);
     return filt === 'tutte' || (filt === 'possedute' ? o : !o);
   });
   const grid = $('#grid');
   grid.innerHTML = shown.map((c) => tileHTML({ ...c, lang }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)), ownKey(lang, c.id))).join('');
+  if (faIds && !shown.length) grid.innerHTML = emptyHTML('Nessuna full art riconosciuta', 'Apri una carta e segnala come full art se lo è.');
   paintPrices(grid);
 
   // Prezzi di tutte le carte dell'espansione: arrivano un po' alla volta
@@ -1469,9 +1567,9 @@ async function countRarities(keys, onEach) {
   rarCounting = true;
   try {
     for (const k of keys) {
-      const g = RARITY_GROUPS.find((x) => x.k === k);
+      const g = k === 'fullart' ? FULLART : RARITY_GROUPS.find((x) => x.k === k);
       if (!g || g.heavy || rarMem.has(k)) continue;
-      const list = await rarityConcepts(g).catch(() => null);
+      const list = await (k === 'fullart' ? fullArtConcepts() : rarityConcepts(g)).catch(() => null);
       if (!list) continue;
       rarMem.set(k, list);
       localStorage.setItem(rarCacheKey(k), JSON.stringify({ ...summary(list), at: Date.now() }));
@@ -1511,11 +1609,13 @@ async function renderRarities(scope) {
     };
     view.innerHTML = `
       <p class="note">${icon('info')}<span>Ogni carta conta una volta sola, in qualsiasi lingua: se ce l'hai in italiano, non ti serve in giapponese. Le stesse carte nelle due lingue sono riconosciute da Pokémon, illustratore e PS. La prima volta il conteggio di una rarità può richiedere un minuto.</span></p>
+      <ul class="list">${row(FULLART)}</ul>
+      <div class="section-h"><span class="grow">Per rarità</span></div>
       <ul class="list">${RARITY_GROUPS.filter((g) => !g.heavy).map(row).join('')}</ul>
       <div class="section-h"><span class="grow">Solo per espansione</span></div>
       <ul class="list">${RARITY_GROUPS.filter((g) => g.heavy).map(row).join('')}</ul>`;
     view.querySelectorAll('li[data-g]').forEach((li) => {
-      const g = RARITY_GROUPS.find((x) => x.k === li.dataset.g);
+      const g = li.dataset.g === 'fullart' ? FULLART : RARITY_GROUPS.find((x) => x.k === li.dataset.g);
       if (!g.heavy) li.onclick = () => push(() => renderRarityGroup(g, scope));
     });
     return;
@@ -1546,6 +1646,8 @@ async function renderRarities(scope) {
     });
   }
   const groups = [...byGroup.values()].map((x) => ({ ...x, list: finishConcepts(x.list, mine) }));
+  const faList = groups.flatMap((x) => x.list).filter((c) => { const m0 = c.members[0]; return isFullArt(metas.get(m0.id), faBl(lang), m0.id); });
+  if (faList.length) groups.unshift({ g: FULLART, list: faList });
   scope.groups = groups;
   view.innerHTML = `
     <p class="note">${icon('info')}<span>Una carta conta come tua se ce l'hai in qualsiasi lingua. Qui il valore delle mancanti usa il prezzo in ${langInfo(lang).label.toLowerCase()}; aprendo una rarità lo confronto con le altre lingue.</span></p>
@@ -1581,10 +1683,11 @@ async function renderMissing(out) {
     const others = RARITY_GROUPS.filter((g) => !g.heavy && !mineKeys.has(g.k));
     out.innerHTML = `
       <p class="note">${icon('info')}<span>Ogni carta conta una volta sola, in qualsiasi lingua: se ce l'hai in italiano, non ti manca in giapponese. Il valore delle mancanti usa il prezzo più basso tra italiano e giapponese. Comuni, non comuni e rare sono troppe per contarle tutte.</span></p>
+      <ul class="list">${row(FULLART)}</ul>
       ${mineL.length ? `<div class="section-h"><span class="grow">Le rarità che collezioni</span></div><ul class="list">${mineL.map(row).join('')}</ul>` : ''}
       <div class="section-h"><span class="grow">Altre rarità</span></div><ul class="list">${others.map(row).join('')}</ul>`;
     out.querySelectorAll('li[data-g]').forEach((li) => {
-      const g = RARITY_GROUPS.find((x) => x.k === li.dataset.g);
+      const g = li.dataset.g === 'fullart' ? FULLART : RARITY_GROUPS.find((x) => x.k === li.dataset.g);
       li.onclick = () => push(() => renderRarityGroup(g, { all: true }));
     });
   };
@@ -1599,7 +1702,9 @@ async function renderRarityGroup(g, scope, preset) {
   if (!list) {
     view.innerHTML = loading('Conto le carte…');
     const onP = (d, t) => { if (view.dataset.token === token) view.innerHTML = loading(`Conto le carte in italiano e giapponese… ${d}/${t}`); };
-    list = await rarityConcepts(g, onP).catch(() => null);
+    list = await (g.k === 'fullart'
+      ? fullArtConcepts((d, t, what) => { if (view.dataset.token === token) view.innerHTML = loading(`Conto le full art: ${what}… ${d}/${t}`); })
+      : rarityConcepts(g, onP)).catch(() => null);
     if (view.dataset.token !== token) return;
     if (!list) { view.innerHTML = emptyHTML('Catalogo non raggiungibile', 'Riprova quando sei connessa.'); return; }
     if (scope.all) rarMem.set(g.k, list);
@@ -1630,7 +1735,10 @@ async function renderRarityGroup(g, scope, preset) {
         const ok = c.ownedKeys.map((k) => owned.get(k)).find(Boolean);
         const m = c.best || c.show;
         const rec = ok || wishRec(m.key) || { key: m.key, lang: m.lang, cardId: m.id, setId: m.set, setName: m.setName, localId: m.localId, name: m.name, image: m.image || null, imageLang: m.lang, qty: 0, note: '' };
-        openCard(rec, rec, async () => { finishConcepts(list, await ownedIdentities()); renderRarityGroup(g, scope, list); });
+        openCard(rec, rec, async () => {
+          if (faChanged && g.k === 'fullart') { faChanged = false; if (scope.all) return renderRarityGroup(g, scope); }
+          finishConcepts(list, await ownedIdentities()); renderRarityGroup(g, scope, list);
+        });
       };
     });
   };
@@ -1739,6 +1847,7 @@ function openCard(rec, card, after) {
         <label>Nota per la wishlist</label>
         <input type="text" id="wishNote" placeholder="Dove cercarla, condizione…" value="${esc(w0?.note || '')}" autocomplete="off">
       </div>
+      <div id="faBox" class="fa-box"></div>
       <details class="more"${rec.note || rec.photo || rec.paid != null ? ' open' : ''}>
         <summary>Note, prezzo pagato e foto</summary>
         <div class="row">
@@ -1753,6 +1862,28 @@ function openCard(rec, card, after) {
       </details>
       <div class="actions"><button class="btn" id="save">Salva</button></div>
     </div>`;
+
+  /* ---- Full art: automatico dalla rarità, oppure deciso a mano ---- */
+  (async () => {
+    const box = $('#faBox', dlg);
+    const custom = rec.custom || !rec.cardId;
+    const m = custom ? null : await cardMeta(rec.lang, rec.cardId).catch(() => null);
+    const bl = custom ? 'custom' : faBl(rec.lang);
+    const id = custom ? rec.key : rec.cardId;
+    const paint = () => {
+      if (!document.contains(box)) return;
+      const ov = faOverride(m, bl, id);
+      const on = ov != null ? ov : faAuto(m);
+      const why = ov != null ? 'Deciso da te · <button class="linkbtn" id="faReset">torna automatico</button>'
+        : m?.r ? `Automatico, dalla rarità: ${esc(groupOf(m.r)?.label || m.r)}` : 'Automatico';
+      box.innerHTML = `<div class="grow"><b>Full art</b><div class="sub">${why}</div></div>
+        <div class="seg"><button data-fa="1" class="${on ? 'on' : ''}">Sì</button><button data-fa="0" class="${on ? '' : 'on'}">No</button></div>`;
+      box.querySelectorAll('[data-fa]').forEach((b) => { b.onclick = () => { setFullArt(m, bl, id, b.dataset.fa === '1'); faChanged = true; paint(); }; });
+      const rs = $('#faReset', box);
+      if (rs) rs.onclick = () => { setFullArt(m, bl, id, null); faChanged = true; paint(); };
+    };
+    paint();
+  })();
 
   /* ---- righe delle varianti, ognuna con le sue copie ---- */
   const rows = () => {
@@ -2114,6 +2245,7 @@ async function exportBackup() {
     cards: [...owned.values()],
     wishlist: [...wish.values()],
     history: hist,
+    fullArt: faOv,
   };
   const name = `carte-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
@@ -2171,6 +2303,12 @@ async function importBackup(replace) {
     await idbPut('hist', h);
   }
   if (hs.length) { prices = new Map(); await loadHistory(); }
+  // correzioni delle full art
+  if (data.fullArt && typeof data.fullArt === 'object') {
+    if (replace) faOv = {};
+    for (const [k, o] of Object.entries(data.fullArt)) if (o && (replace || !faOv[k] || (faOv[k].at || 0) < (o.at || 0))) faOv[k] = o;
+    saveFaOv();
+  }
   toast(`Importate ${n} carte${w ? ` e ${w} della wishlist` : ''}${hs.length ? ` e ${hs.length} giorni di prezzi` : ''}`);
   renderBackup();
 }
