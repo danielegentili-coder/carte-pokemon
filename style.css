@@ -448,6 +448,27 @@ details.more summary::-webkit-details-marker { display: none; }
 .fa-box .seg { flex: none; }
 .linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 650; text-decoration: underline; }
 
+.selecting .tile { cursor: pointer; }
+.selecting .tile .img { transition: transform .15s var(--ease), opacity .15s; }
+.selecting .tile:not(.sel) .img { opacity: .55; }
+.selecting .tile.sel .img { transform: scale(.94); outline: 3px solid var(--accent); outline-offset: 2px; }
+.selecting .tile::after { content: ''; position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.25); box-shadow: 0 1px 4px rgba(0,0,0,.3); z-index: 3; }
+.selecting .tile.sel::after { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/14px no-repeat; }
+body.selmode .tabs { visibility: hidden; }
+.selbar {
+  position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+  bottom: calc(max(var(--safe-bottom), 10px) + 6px); width: min(560px, calc(100% - 24px));
+  background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
+  border: 1px solid var(--line); border-radius: 24px; padding: 12px; box-shadow: 0 10px 40px -12px rgba(0,0,0,.28), var(--shadow-sm);
+}
+.selbar .sb-top { display: flex; align-items: center; gap: 14px; padding: 0 4px 10px; font-size: 15px; }
+.selbar .sb-top b { flex: 1; }
+.selbar .linkbtn { text-decoration: none; }
+.selbar .sb-acts { display: flex; gap: 8px; }
+.selbar .sb-acts .btn { flex: 1; }
+.selbar .btn[disabled] { opacity: .45; }
+.fa-row .chip svg, .langs .chip svg { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+
 /* ============ Toast ============ */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);
@@ -462,3 +483,5 @@ details.more summary::-webkit-details-marker { display: none; }
 @media (prefers-color-scheme: dark) { .toast { background: rgba(250, 250, 252, .92); color: #17171b; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.selecting .tile .qty, .selecting .tile .wish { display: none; }
+body.selmode #view { padding-bottom: 200px; }

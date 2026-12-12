@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 19; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 20; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -757,16 +757,87 @@ async function loadFaShared() {
     rarMem.delete('fullart');
   } catch { /* offline: uso la copia salvata */ }
 }
+const faUnsent = () => faPendingKeys().filter((k) => !faOv[k].sent).length;
+// Cambia "full art sì/no" a tante carte insieme: items = [{ lang, id }] (id = codice della carta, o chiave per quelle a mano)
+async function bulkFullArt(items, v) {
+  await pool(items, 6, async ({ lang, id, custom }) => {
+    if (custom) return setFullArt(null, 'custom', id, v);
+    const m = await cardMeta(lang, id).catch(() => null);
+    setFullArt(m, faBl(lang), id, v);
+  });
+  faChanged = true;
+}
+// Selezione multipla sulle caselle di una griglia; la barra in basso prende il posto delle schede
+function startSelect({ root, attr, actions, after }) {
+  const sel = new Set();
+  const tiles = () => [...root.querySelectorAll(`.tile[${attr}]`)];
+  root.classList.add('selecting');
+  document.body.classList.add('selmode');
+  const bar = document.createElement('div');
+  bar.className = 'selbar';
+  view.appendChild(bar);
+  const stop = () => {
+    root.removeEventListener('click', onClick, true);
+    root.classList.remove('selecting');
+    document.body.classList.remove('selmode');
+    tiles().forEach((t) => t.classList.remove('sel'));
+    bar.remove();
+  };
+  const done = (n) => {
+    // finito: propongo di salvare nell'app (il tocco sul pulsante apre GitHub)
+    root.removeEventListener('click', onClick, true);
+    root.classList.remove('selecting');
+    const paintDone = () => {
+      const left = faUnsent();
+      bar.innerHTML = `<div class="sb-top"><b>${n} carte aggiornate su questo telefono</b></div>
+        <div class="sb-acts">${left ? `<button class="btn" data-a="send">${icon('up')}Salva nell'app${left > 50 ? ` (${left})` : ''}</button>` : ''}<button class="btn secondary" data-a="close">${left ? 'Più tardi' : 'Chiudi'}</button></div>`;
+      bar.querySelector('[data-a="close"]').onclick = () => { stop(); after && after(); };
+      const sb = bar.querySelector('[data-a="send"]');
+      if (sb) sb.onclick = () => { sendFullArt(); paintDone(); if (!faUnsent()) { toast('Premi “Submit new issue” su GitHub'); } };
+    };
+    paintDone();
+  };
+  const paint = () => {
+    const ts = tiles();
+    ts.forEach((t) => t.classList.toggle('sel', sel.has(t.getAttribute(attr))));
+    bar.innerHTML = `<div class="sb-top"><b>${sel.size ? `${sel.size} selezionat${sel.size === 1 ? 'a' : 'e'}` : 'Tocca le carte'}</b>
+        <button class="linkbtn" data-a="all">${sel.size && sel.size === ts.length ? 'Nessuna' : 'Tutte'}</button><button class="linkbtn" data-a="x">Annulla</button></div>
+      <div class="sb-acts">${actions.map((a, i) => `<button class="btn${a.secondary ? ' secondary' : ''}" data-i="${i}"${sel.size ? '' : ' disabled'}>${a.label}</button>`).join('')}</div>`;
+    bar.querySelector('[data-a="x"]').onclick = stop;
+    bar.querySelector('[data-a="all"]').onclick = () => { if (sel.size === ts.length) sel.clear(); else ts.forEach((t) => sel.add(t.getAttribute(attr))); paint(); };
+    bar.querySelectorAll('[data-i]').forEach((b) => {
+      b.onclick = async () => {
+        const n = sel.size;
+        bar.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+        b.innerHTML = '<span class="spin sm"></span>';
+        await actions[Number(b.dataset.i)].run([...sel]);
+        done(n);
+      };
+    });
+  };
+  const onClick = (e) => {
+    const t = e.target.closest(`.tile[${attr}]`);
+    if (!t || !root.contains(t)) return;
+    e.stopPropagation(); e.preventDefault();
+    const id = t.getAttribute(attr);
+    if (sel.has(id)) sel.delete(id); else sel.add(id);
+    paint();
+  };
+  root.addEventListener('click', onClick, true);
+  paint();
+  return stop;
+}
+
 // Apre GitHub con la segnalazione già pronta: basta premere "Submit new issue"
 function sendFullArt() {
-  const keys = faPendingKeys();
+  const keys = faPendingKeys().sort((a, b) => (faOv[a].sent ? 1 : 0) - (faOv[b].sent ? 1 : 0));
   if (!keys.length) { toast('Nessuna correzione da salvare'); return 0; }
   const pick = {};
   let url = '';
   for (const k of keys) {
     const o = faOv[k];
     const next = { ...pick, [k]: { v: o.v ?? null, bl: o.bl, id: o.id, at: o.at } };
-    const body = `Correzioni delle full art inviate dall'app «Le mie carte». Premi "Submit new issue" senza cambiare il testo: si salvano da sole.\n\n\`\`\`json\n${JSON.stringify(next, null, 1)}\n\`\`\``;
+    const body = `Correzioni delle full art inviate dall'app «Le mie carte». Premi "Submit new issue" senza cambiare il testo: si salvano da sole.\n\n\`\`\`json\n${JSON.stringify(next)}\n\`\`\``;
     const u = `${FA_ISSUE_URL}?title=${encodeURIComponent(`[full art] ${Object.keys(next).length === 1 ? "1 correzione" : Object.keys(next).length + " correzioni"}`)}&body=${encodeURIComponent(body)}`;
     if (u.length > 7500 && Object.keys(pick).length) break;
     pick[k] = next[k]; url = u;
@@ -1051,6 +1122,7 @@ function render() {
   view.dataset.token = ''; // ferma i caricamenti di prezzi della pagina precedente
   const top = state.stack[state.stack.length - 1];
   if (top) return top();
+  document.body.classList.remove('selmode');
   ({ collezione: renderCollection, wishlist: renderWishlist, catalogo: renderCatalog, aggiungi: renderManual, backup: renderBackup })[state.tab]();
 }
 function push(fn) {
@@ -1249,7 +1321,7 @@ function renderCollection() {
       <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.colQ || '')}">
       <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="rarity" class="${sort === 'rarity' ? 'on' : ''}">Rarità</button><button data-sort="value" class="${sort === 'value' ? 'on' : ''}">€</button></div>
     </div>
-    <div class="fa-row"><button class="chip${state.colFA ? ' active' : ''}" id="faOnly">${icon(state.colFA ? 'star-fill' : 'star')}Solo full art</button><span class="fa-sum" id="faSum"></span></div>
+    <div class="fa-row"><button class="chip${state.colFA ? ' active' : ''}" id="faOnly">${icon(state.colFA ? 'star-fill' : 'star')}Solo full art</button><span class="fa-sum grow" id="faSum"></span>${state.colFA ? `<button class="chip" id="selFa">${icon('x')}Togli più carte</button>` : ''}</div>
     </div>
     <div id="out"></div>`;
   if (mode === 'mine') view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
@@ -1258,6 +1330,11 @@ function renderCollection() {
   if (mode === 'miss') { renderMissing($('#out')); return; }
   view.querySelectorAll('[data-sort]').forEach((b) => { b.onclick = () => { state.colSort = b.dataset.sort; render(); }; });
   $('#faOnly').onclick = () => { state.colFA = !state.colFA; render(); };
+  if ($('#selFa')) $('#selFa').onclick = () => startSelect({
+    root: $('#out'), attr: 'data-id',
+    actions: [{ label: 'Non sono full art', run: (keys) => bulkFullArt(keys.map((k) => owned.get(k)).filter(Boolean).map((r) => (r.custom || !r.cardId ? { custom: true, id: r.key } : { lang: r.lang, id: r.cardId })), false) }],
+    after: () => render(),
+  });
 
   const out = $('#out');
   let faSet = null;
@@ -1508,7 +1585,8 @@ async function renderSet(lang, setId, force = false) {
       ${(() => {
         const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
         return ['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)} <span class="n">${n[f]}</span></button>`).join('')
-          + `<button class="chip${filt === 'fullart' ? ' active' : ''}" data-f="fullart">Full art</button>`;
+          + `<button class="chip${filt === 'fullart' ? ' active' : ''}" data-f="fullart">Full art</button>`
+          + (cards.length ? `<button class="chip" id="selFa">${icon('star')}Full art: seleziona</button>` : '');
       })()}
     </div>
     ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="note">${icon('info')}<span>Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</span></p>` : ''}
@@ -1518,6 +1596,14 @@ async function renderSet(lang, setId, force = false) {
   $('#refreshSet').onclick = () => renderSet(lang, setId, true);
   if ($('#setRarity')) $('#setRarity').onclick = () => push(() => renderRarities({ lang, setId: set.id, setName: set.name }));
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
+  if ($('#selFa')) $('#selFa').onclick = () => startSelect({
+    root: $('#grid'), attr: 'data-id',
+    actions: [
+      { label: 'Sono full art', run: (ids) => bulkFullArt(ids.map((id) => ({ lang, id })), true) },
+      { label: 'Non full art', secondary: true, run: (ids) => bulkFullArt(ids.map((id) => ({ lang, id })), false) },
+    ],
+    after: () => renderSet(lang, setId),
+  });
 
   let faIds = null;
   if (filt === 'fullart') {
@@ -1783,10 +1869,22 @@ async function renderRarityGroup(g, scope, preset) {
       </div>
       <div class="set-prices"><div><span>Mancano</span><b>${sm.total - sm.have}</b></div><div><span>Per completare</span><b>${fmtEur(sm.missValue, true)}</b></div>
         <div class="sp-load" id="altLoad">Prezzo più basso tra le lingue, con la bandiera della lingua${sm.unpriced ? ` · ${sm.unpriced} senza prezzo` : ''}</div></div>
-      <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}</div>
+      <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}${g.k === 'fullart' && shown.length ? `<button class="chip" id="selFa">${icon('x')}Togli più carte</button>` : ''}</div>
       <div class="grid" id="grid">${shown.map(conceptTile).join('')}</div>
       ${!shown.length ? emptyHTML(filt === 'mancanti' ? 'Le hai tutte!' : 'Nessuna carta', '') : ''}`;
     view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.rarFilters[fk] = b.dataset.f; renderRarityGroup(g, scope, list); }; });
+    if ($('#selFa')) $('#selFa').onclick = () => startSelect({
+      root: $('#grid'), attr: 'data-c',
+      actions: [{ label: 'Non sono full art', run: async (ids) => {
+        const items = ids.flatMap((idk) => { const c = list.find((x) => x.idk === idk); return c ? (idk.startsWith('solo:') ? c.members : [c.members[0]]) : []; });
+        await bulkFullArt(items.map((m) => ({ lang: m.lang, id: m.id })), false);
+        const gone = new Set(ids);
+        for (let i = list.length - 1; i >= 0; i--) if (gone.has(list[i].idk)) list.splice(i, 1);
+        if (scope.all) rarMem.set('fullart', list);
+        $('#grid').querySelectorAll('.tile[data-c]').forEach((t) => { if (gone.has(t.dataset.c)) t.remove(); });
+      } }],
+      after: () => { faChanged = false; renderRarityGroup(g, scope, list); },
+    });
     view.querySelectorAll('.tile[data-c]').forEach((t) => {
       t.onclick = () => {
         const c = list.find((x) => x.idk === t.dataset.c);
