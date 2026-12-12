@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 38; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 39; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -139,8 +139,8 @@ async function getJSON(path, maxAgeDays = 7, force = false) {
   }
 }
 
-// Espansioni inglesi che non aggiungo all'italiano: carte giganti, campioni, promo varie
-const NO_IT = new Set(['jumbo', 'sp', 'miscp']);
+// Espansioni inglesi che non aggiungo all'italiano: campioni e promo varie (le carte giganti sì)
+const NO_IT = new Set(['sp', 'miscp']);
 async function getSets(lang, force) {
   let sets = await getJSON(`/${lang}/sets`, 1, force); // nuove espansioni: le vedo entro un giorno
   sets = Array.isArray(sets) ? sets : [];
