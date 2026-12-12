@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 12; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 13; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -938,9 +938,12 @@ function renderCollection() {
   const copies = list.reduce((s, r) => s + r.qty, 0);
   const sets = new Set(list.map((r) => r.lang + '|' + (r.setId || r.setName)));
   const sort = state.colSort || 'set';
+  const mode = state.colMode || 'mine';
 
   view.innerHTML = `
     ${all.length ? '<div class="value-card" id="valueCard"></div>' : ''}
+    ${all.length ? `<div class="seg wide" id="colMode"><button data-mode="mine" class="${mode === 'mine' ? 'on' : ''}">Le mie carte</button><button data-mode="miss" class="${mode === 'miss' ? 'on' : ''}">Mancanti per rarità</button></div>` : ''}
+    <div id="mineBox"${mode === 'miss' ? ' hidden' : ''}>
     <div class="stats">
       <div class="stat"><b>${list.length}</b><span>carte diverse</span></div>
       <div class="stat"><b>${copies}</b><span>copie totali</span></div>
@@ -948,11 +951,14 @@ function renderCollection() {
     </div>
     <div class="row" style="gap:8px">
       <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.colQ || '')}">
-      <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="value" class="${sort === 'value' ? 'on' : ''}">€</button></div>
+      <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="rarity" class="${sort === 'rarity' ? 'on' : ''}">Rarità</button><button data-sort="value" class="${sort === 'value' ? 'on' : ''}">€</button></div>
+    </div>
     </div>
     <div id="out"></div>`;
-  view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
+  if (mode === 'mine') view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
   drawValueCard();
+  view.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { state.colMode = b.dataset.mode; render(); }; });
+  if (mode === 'miss') { renderMissing($('#out')); return; }
   view.querySelectorAll('[data-sort]').forEach((b) => { b.onclick = () => { state.colSort = b.dataset.sort; render(); }; });
 
   const out = $('#out');
@@ -970,6 +976,28 @@ function renderCollection() {
     if (sort === 'value') {
       const rs = items.slice().sort((a, b) => (cardValue(b) ?? -1) - (cardValue(a) ?? -1));
       out.innerHTML = `<div class="section-h"><span class="grow">Dalla più preziosa</span></div><div class="grid">${rs.map(tile).join('')}</div>`;
+    } else if (sort === 'rarity') {
+      out.innerHTML = loading('Divido le carte per rarità…');
+      const tok = Math.random().toString(36); out.dataset.tok = tok;
+      rarityGroupsOf(items).then((groups) => {
+        if (out.dataset.tok !== tok) return;
+        const head = (e) => {
+          const sm = rarSummary(e.g.k);
+          const val = e.recs.reduce((s, r) => s + (cardValue(r) || 0), 0);
+          const of = !e.g.heavy && sm ? ` su ${sm.total}` : '';
+          return `<div class="section-h rh" data-rk="${esc(e.g.k)}"><span class="grow">${esc(e.g.label)}</span>${val ? `<span class="sv">${fmtEur(val, true)}</span>` : ''}<span class="badge grey">${e.ids.size}${of}</span></div>
+            ${!e.g.heavy ? `<button class="misslink" data-miss="${esc(e.g.k)}">${sm ? `Mancano ${sm.total - sm.have} · ${fmtEur(sm.missValue, true)}` : (rarCounting || !rarMem.has(e.g.k) ? '<span class="spin sm"></span> Conto quante ne esistono…' : '')}${icon('chev')}</button>` : ''}`;
+        };
+        const paint = () => {
+          out.innerHTML = groups.map((e) => `${head(e)}<div class="grid">${e.recs.sort((a, b) => numSort(a.setId + a.localId, b.setId + b.localId)).map(tile).join('')}</div>`).join('');
+          paintPrices(out);
+          out.querySelectorAll('.tile').forEach((t) => { t.onclick = () => { const r = owned.get(t.dataset.id); openCard(r, r, () => render()); }; });
+          out.querySelectorAll('[data-miss]').forEach((b) => { b.onclick = () => push(() => renderRarityGroup(RARITY_GROUPS.find((x) => x.k === b.dataset.miss), { all: true })); });
+        };
+        paint();
+        countRarities(groups.map((e) => e.g.k), () => { if (out.dataset.tok === tok && document.contains(out)) paint(); });
+      });
+      return;
     } else {
       const groups = new Map();
       for (const r of items) {
@@ -1013,7 +1041,7 @@ function renderWishlist() {
     </div>
     <div class="row" style="gap:8px">
       <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.wishQ || '')}">
-      <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="price" class="${sort === 'price' ? 'on' : ''}">€</button></div>
+      <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="rarity" class="${sort === 'rarity' ? 'on' : ''}">Rarità</button><button data-sort="price" class="${sort === 'price' ? 'on' : ''}">€</button></div>
     </div>
     <div id="out"></div>`;
   view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
@@ -1032,7 +1060,7 @@ function renderWishlist() {
         ? (a, b) => (wishPrice(b) ?? -1) - (wishPrice(a) ?? -1)
         : (a, b) => (a.lang + (a.setName || '')).localeCompare(b.lang + (b.setName || '')) || numSort(a.localId, b.localId));
     if (!items.length) { out.innerHTML = emptyHTML('Nessun risultato', 'Prova con un altro nome, numero o espansione.'); return; }
-    out.innerHTML = `<ul class="list cards">${items.map((r) => {
+    const rowHTML = (r) => {
       const l = langInfo(r.lang);
       const src = img(r.image);
       return `<li class="tap" data-id="${esc(r.key)}">
@@ -1044,11 +1072,28 @@ function renderWishlist() {
         <span class="pr-r pr" data-pk="${esc(r.key)}" data-pm="wish"></span>
         ${icon('chev', 'i chev')}
       </li>`;
-    }).join('')}</ul>`;
-    paintPrices(out);
-    out.querySelectorAll('li').forEach((li) => {
-      li.onclick = () => { const r = owned.get(li.dataset.id) || wishRec(li.dataset.id); openCard(r, r, () => render()); };
-    });
+    };
+    const bind = () => {
+      paintPrices(out);
+      out.querySelectorAll('li').forEach((li) => {
+        li.onclick = () => { const r = owned.get(li.dataset.id) || wishRec(li.dataset.id); openCard(r, r, () => render()); };
+      });
+    };
+    if (sort === 'rarity') {
+      out.innerHTML = loading('Divido le carte per rarità…');
+      rarityGroupsOf(items).then((groups) => {
+        if (!document.contains(out)) return;
+        out.innerHTML = groups.map((e) => {
+          const cost = e.recs.reduce((s, w) => s + (wishPrice(w) || 0), 0);
+          return `<div class="section-h"><span class="grow">${esc(e.g.label)}</span>${cost ? `<span class="sv">${fmtEur(cost, true)}</span>` : ''}<span class="badge grey">${e.recs.length}</span></div>
+            <ul class="list cards">${e.recs.map(rowHTML).join('')}</ul>`;
+        }).join('');
+        bind();
+      });
+      return;
+    }
+    out.innerHTML = `<ul class="list cards">${items.map(rowHTML).join('')}</ul>`;
+    bind();
   };
   $('#q').oninput = (e) => { state.wishQ = e.target.value; draw(); };
   draw();
@@ -1062,11 +1107,9 @@ async function renderCatalog(force = false) {
       <input type="search" id="q" placeholder="Cerca espansione" value="${esc(state.catQ || '')}">
       <button class="btn secondary small" id="findCard" style="flex:none;height:46px;border-radius:14px">${icon('cards')}Per nome</button>
     </div>
-    <button class="btn secondary full" id="byRarity" style="margin-top:10px">${icon('star')}Per rarità, in tutte le lingue</button>
     <div id="out">${loading('Carico le espansioni…')}</div>`;
   view.insertBefore(langChips(state.lang, (c) => { state.lang = c; localStorage.setItem('lang', c); render(); }), view.firstChild);
   $('#findCard').onclick = () => push(renderCardSearch);
-  $('#byRarity').onclick = () => push(() => renderRarities({ all: true }));
 
   let sets;
   const lang = state.lang;
@@ -1136,7 +1179,6 @@ async function renderSet(lang, setId, force = false) {
       </div>
     </div>
     ${cards.length ? '<div class="set-prices" id="setPrices"></div>' : ''}
-    ${cards.length ? `<button class="btn secondary full" id="setRarity" style="margin:-4px 0 14px">${icon('star')}Per rarità, in tutte le lingue</button>` : ''}
     <div class="langs">
       ${(() => {
         const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
@@ -1148,7 +1190,6 @@ async function renderSet(lang, setId, force = false) {
     <div class="grid" id="grid"></div>
     <p class="center" style="margin-top:24px"><button class="btn ghost small" id="refreshSet">${icon('refresh')}Aggiorna questa espansione</button></p>`;
   $('#refreshSet').onclick = () => renderSet(lang, setId, true);
-  if ($('#setRarity')) $('#setRarity').onclick = () => push(() => renderRarities({ lang, setId: set.id, setName: set.name }));
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
   const shown = cards.filter((c) => {
@@ -1226,6 +1267,37 @@ async function findAlternatives(lang, id) {
 }
 
 const rarCacheKey = (k) => 'rar:' + k;
+const rarSummary = (k) => JSON.parse(localStorage.getItem(rarCacheKey(k)) || 'null');
+// Raggruppa delle carte (collezione o wishlist) per rarità; conta le carte diverse in qualsiasi lingua
+async function rarityGroupsOf(recs) {
+  const map = new Map();
+  await pool(recs, 8, async (r) => {
+    const m = r.custom || !r.cardId ? null : await cardMeta(r.lang, r.cardId).catch(() => null);
+    const g = groupOf(m?.r) || { k: 'altro', label: 'Rarità non indicata', heavy: true };
+    if (!map.has(g.k)) map.set(g.k, { g, recs: [], ids: new Set() });
+    const e = map.get(g.k);
+    e.recs.push(r); e.ids.add(identity(m) || r.key);
+  });
+  const ord = (g) => { const i = RARITY_GROUPS.indexOf(g); return i < 0 ? 999 : i; };
+  return [...map.values()].sort((a, b) => ord(a.g) - ord(b.g));
+}
+// Conta in sottofondo le rarità indicate (per "X su Y" e il valore delle mancanti)
+let rarCounting = false;
+async function countRarities(keys, onEach) {
+  if (rarCounting) return;
+  rarCounting = true;
+  try {
+    for (const k of keys) {
+      const g = RARITY_GROUPS.find((x) => x.k === k);
+      if (!g || g.heavy || rarMem.has(k)) continue;
+      const list = await rarityConcepts(g).catch(() => null);
+      if (!list) continue;
+      rarMem.set(k, list);
+      localStorage.setItem(rarCacheKey(k), JSON.stringify({ ...summary(list), at: Date.now() }));
+      onEach && onEach(k);
+    }
+  } finally { rarCounting = false; }
+}
 const rarMem = new Map(); // rarità già contate in questa sessione
 function conceptTile(c) {
   const sh = c.show;
@@ -1306,6 +1378,37 @@ async function renderRarities(scope) {
     const x = groups.find((y) => y.g.k === li.dataset.g);
     li.onclick = () => push(() => renderRarityGroup(x.g, scope, x.list));
   });
+}
+
+// Collezione → "Mancanti per rarità": per ogni rarità quante ne mancano, in qualsiasi lingua
+async function renderMissing(out) {
+  out.innerHTML = loading('Leggo le rarità delle tue carte…');
+  const mineGroups = await rarityGroupsOf([...owned.values()]);
+  const mineKeys = new Set(mineGroups.map((e) => e.g.k));
+  const row = (g) => {
+    const c = rarSummary(g.k);
+    return `<li class="tap" data-g="${g.k}">
+      <div class="grow"><div class="t">${esc(g.label)}</div>
+      <div class="sub">${c ? `${c.have} su ${c.total} · mancano ${c.total - c.have} · ${fmtEur(c.missValue, true)}` : rarCounting && mineKeys.has(g.k) ? 'Conto…' : 'Tocca per contarle'}</div></div>
+      ${c ? `<span class="badge${c.have ? '' : ' grey'}">${c.total ? Math.round((c.have / c.total) * 100) : 0}%</span>` : ''}
+      ${icon('chev', 'i chev')}
+    </li>`;
+  };
+  const paint = () => {
+    if (!document.contains(out)) return;
+    const mineL = RARITY_GROUPS.filter((g) => !g.heavy && mineKeys.has(g.k));
+    const others = RARITY_GROUPS.filter((g) => !g.heavy && !mineKeys.has(g.k));
+    out.innerHTML = `
+      <p class="note">${icon('info')}<span>Ogni carta conta una volta sola, in qualsiasi lingua: se ce l'hai in italiano, non ti manca in giapponese. Il valore delle mancanti usa il prezzo più basso tra italiano e giapponese. Comuni, non comuni e rare sono troppe per contarle tutte.</span></p>
+      ${mineL.length ? `<div class="section-h"><span class="grow">Le rarità che collezioni</span></div><ul class="list">${mineL.map(row).join('')}</ul>` : ''}
+      <div class="section-h"><span class="grow">Altre rarità</span></div><ul class="list">${others.map(row).join('')}</ul>`;
+    out.querySelectorAll('li[data-g]').forEach((li) => {
+      const g = RARITY_GROUPS.find((x) => x.k === li.dataset.g);
+      li.onclick = () => push(() => renderRarityGroup(g, { all: true }));
+    });
+  };
+  paint();
+  countRarities([...mineKeys], paint);
 }
 
 async function renderRarityGroup(g, scope, preset) {
