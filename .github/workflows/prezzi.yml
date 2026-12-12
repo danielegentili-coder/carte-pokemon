@@ -17,7 +17,7 @@ concurrency:
 jobs:
   prezzi:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +43,11 @@ jobs:
       - name: Nomi dei Pokémon in ogni lingua (per la ricerca col nome italiano)
         continue-on-error: true
         run: node scripts/nomi.mjs data
+
+      - name: Foto di ripiego per le carte giapponesi senza immagine
+        continue-on-error: true
+        timeout-minutes: 25
+        run: node scripts/foto.mjs data
 
       - name: Pubblica (un solo commit, così il repository resta leggero)
         env:

@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 34; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 35; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -171,7 +171,7 @@ async function getSet(lang, setId, force = false) {
 // Immagini: TCGdex a volte le tiene in una cartella diversa (sm7.5 → sm75, swsh9tg → swsh9…)
 // o solo in un'altra lingua. Se un indirizzo non va, provo le alternative e mi ricordo quella giusta.
 const IMG_RE = /^https:\/\/assets\.tcgdex\.net\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/;
-const IMG_ALGO = '4'; // cambia quando miglioro la ricerca delle immagini: le vecchie "non trovata" non valgono più
+const IMG_ALGO = '5'; // cambia quando miglioro la ricerca delle immagini: le vecchie "non trovata" non valgono più
 let imgFix = {};
 try { imgFix = JSON.parse(localStorage.getItem('imgFix') || '{}'); } catch { imgFix = {}; }
 let imgFixT = 0;
@@ -198,9 +198,18 @@ function imgAlternatives(base) {
   for (const l of langs) for (const id of ids) for (const n of nums) out.push(`https://assets.tcgdex.net/${l}/${S}/${id}/${n}`);
   return [...new Set(out)].filter((u) => u !== base);
 }
+// Foto di ripiego delle giapponesi già trovate su GitHub (foto-ja.json): si usano subito, senza tentativi
+let fotoJaMap = {};
+function fotoFor(base) {
+  const m = IMG_RE.exec(base || '');
+  if (!m || m[1] !== 'ja') return null;
+  const p = fotoJaMap[`${m[3]}-${m[4]}`] || (/^\d{1,2}$/.test(m[4]) && fotoJaMap[`${m[3]}-${m[4].padStart(3, '0')}`]);
+  return p ? 'https://assets.tcgdex.net/' + p : null;
+}
 const img = (base, q = 'low') => {
   if (!base) return '';
   let f = imgFix[base];
+  if (!f || f[0] === '-') f = fotoFor(base) || f;
   if (f && f[0] === '-') {
     // "non trovata": vale una settimana, e solo se decisa con il modo di cercare attuale
     const [ver, ts] = f.slice(1).split(':');
@@ -219,7 +228,12 @@ document.addEventListener('error', (e) => {
   const mm = /^(https:\/\/assets\.tcgdex\.net\/.+)\/(low|high)\.webp$/.exec(im.src);
   if (mm && !im.src.includes('/logo')) {
     const orig = im.dataset.orig || mm[1];
-    if (!im.dataset.orig) { im.dataset.orig = orig; im.dataset.alts = JSON.stringify(imgAlternatives(orig)); }
+    if (!im.dataset.orig) {
+      im.dataset.orig = orig;
+      im.dataset.alts = JSON.stringify(imgAlternatives(orig));
+      const ff = fotoFor(orig);
+      if (ff && !im.src.startsWith(ff + '/')) { im.dataset.alts = JSON.stringify(imgAlternatives(ff)); im.onload = () => { im.onload = null; markImgLang(im, ff); }; im.src = `${ff}/${mm[2]}.webp`; return; }
+    }
     const alts = JSON.parse(im.dataset.alts || '[]');
     const next = alts.shift();
     im.dataset.alts = JSON.stringify(alts);
@@ -240,7 +254,10 @@ document.addEventListener('error', (e) => {
     const om = IMG_RE.exec(orig);
     if (om && ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.itTried) {
       im.dataset.itTried = '1';
-      italianTwin(`${om[3]}-${om[4]}`).then((b1) => b1 || (/^\d+$/.test(om[4]) && om[4].length < 3 ? italianTwin(`${om[3]}-${om[4].padStart(3, '0')}`) : null)).then((base) => {
+      const pad = /^\d+$/.test(om[4]) && om[4].length < 3 ? om[4].padStart(3, '0') : null;
+      // prima le foto già trovate ogni giorno su GitHub (foto-ja.json), poi la ricerca sul telefono
+      fotoJa().then((fm) => fm[`${om[3]}-${om[4]}`] || (pad && fm[`${om[3]}-${pad}`]))
+        .then((p) => p ? 'https://assets.tcgdex.net/' + p : italianTwin(`${om[3]}-${om[4]}`).then((b1) => b1 || (pad ? italianTwin(`${om[3]}-${pad}`) : null))).then((base) => {
         if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); return showNoImage(im); }
         im.dataset.alts = JSON.stringify(imgAlternatives(base));
         im.onload = () => { saveImgFix(orig, base); im.onload = null; markImgLang(im, base); };
@@ -287,6 +304,9 @@ function markImgLang(im, url) {
 // La stessa carta in italiano (stesso Pokémon, PS, illustratore e rarità), per le carte giapponesi senza foto
 const twinQueue = [];
 let twinRunning = 0;
+// Foto di ripiego delle giapponesi calcolate ogni giorno da scripts/foto.mjs (ramo "prezzi")
+let fotoJaP = null;
+const fotoJa = () => fotoJaP || (fotoJaP = getRaw('foto-ja.json', 1).then((d) => (fotoJaMap = d?.m || {})).catch(() => { fotoJaP = null; return {}; }));
 function italianTwin(jaId) {
   const key = 'twin2:' + jaId;
   const known = localStorage.getItem(key);
@@ -2776,7 +2796,8 @@ function showUpdateBar(v) {
   window.addEventListener('pageshow', () => checkVersion());
   window.addEventListener('focus', () => checkVersion());
   setInterval(checkVersion, 30 * 60 * 1000);
-  await loadOwned();
+  // le foto di ripiego delle giapponesi servono già al primo disegno (ma non aspetto più di un secondo e mezzo)
+  await Promise.all([loadOwned(), Promise.race([fotoJa().catch(() => {}), new Promise((r) => setTimeout(r, 1500))])]);
   updateWishDot();
   render();
   repairImages().catch(() => {});
