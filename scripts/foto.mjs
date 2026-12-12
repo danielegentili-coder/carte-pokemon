@@ -85,7 +85,6 @@ async function enImage(card) {
 async function run(lang) {
 const old = oldAll[lang] || { m: {}, no: {} };
 const out = { m: { ...old.m }, no: {} };
-const fbSets = new Map(); // espansioni giapponesi con lo stesso codice (per coreano e cinese tradizionale)
 // 1. carte senza immagine (e senza file all'indirizzo standard, né foto giapponese con lo stesso codice)
 const sets = (await getJSON(`${API}/${lang}/sets`)) || [];
 const todo = [];
