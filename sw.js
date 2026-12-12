@@ -1,5 +1,5 @@
 // Service worker: app utilizzabile offline e immagini delle carte in cache
-const VERSION = 'v29';
+const VERSION = 'v30';
 const SHELL = `shell-${VERSION}`;
 const IMAGES = 'images-v2'; // v1 conteneva anche risposte "non trovata" salvate per sempre
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];

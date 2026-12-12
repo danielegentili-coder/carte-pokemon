@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 29; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 30; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -93,7 +93,7 @@ async function repairImages() {
     }
   });
   localStorage.setItem('imgRepair', '23');
-  if (changed && ['collezione', 'wishlist'].includes(state.tab) && !state.stack.length) render();
+  if (changed && ['collezione', 'wishlist'].includes(state.tab) && !state.stack.length) rerender();
 }
 // Campi della carta che servono anche alla wishlist
 const cardFields = (r) => ({
@@ -1160,7 +1160,7 @@ function restoreScroll(y) {
   // le pagine si disegnano in modo asincrono: riprovo finché la pagina è abbastanza lunga
   let n = 0;
   const tryIt = () => {
-    if (document.documentElement.scrollHeight - innerHeight >= y || n++ > 20) { window.scrollTo(0, y); return; }
+    if (document.documentElement.scrollHeight - innerHeight >= y || n++ > 80) { window.scrollTo(0, y); return; }
     setTimeout(tryIt, 25);
   };
   tryIt();
@@ -1179,6 +1179,12 @@ function render() {
   if (top) return top();
   document.body.classList.remove('selmode');
   ({ collezione: renderCollection, wishlist: renderWishlist, catalogo: renderCatalog, aggiungi: renderManual, backup: renderBackup })[state.tab]();
+}
+// Ridisegna la pagina restando allo stesso punto (dopo aver salvato una carta, all'arrivo dei prezzi…)
+function rerender(fn = render) {
+  const y = window.scrollY;
+  fn();
+  restoreScroll(y);
 }
 function push(fn) {
   scrolls[state.stack.length] = window.scrollY;
@@ -2413,7 +2419,7 @@ function openCard(rec, card, after) {
     toast(msg || 'Nessuna copia: non salvata');
     updateWishDot();
     if (owned.size || wish.size) saveSnapshot().catch(() => {}); // il valore di oggi segue subito la modifica
-    after?.();
+    if (after) rerender(after);
   };
   dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); }; // tocco fuori dalla scheda = chiudi
   dlg.showModal();
@@ -2699,7 +2705,7 @@ function showUpdateBar(v) {
     if (state.stack.length || $('#cardDialog').open) return;
     if (state.tab === 'collezione') { drawValueCard(); paintPrices(view); }
     if (state.tab === 'wishlist') paintPrices(view);
-    if (!priceJob.running && (state.tab === 'collezione' || state.tab === 'wishlist')) render();
+    if (!priceJob.running && (state.tab === 'collezione' || state.tab === 'wishlist')) rerender();
   });
   if (localStorage.getItem('lastPriceRun') !== localDate() && (owned.size || wish.size)) refreshPrices();
 })();
