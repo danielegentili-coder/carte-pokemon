@@ -36,6 +36,10 @@ jobs:
       - name: Aggiunge i prezzi di oggi
         run: node scripts/prezzi.mjs data
 
+      - name: Date di uscita delle espansioni (per ordinarle nell'app)
+        continue-on-error: true
+        run: node scripts/uscite.mjs data
+
       - name: Pubblica (un solo commit, così il repository resta leggero)
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

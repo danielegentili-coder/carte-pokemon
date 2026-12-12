@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 26; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 27; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -1630,6 +1630,12 @@ async function renderCatalog(force = false) {
   }
   if (state.tab !== 'catalogo' || state.stack.length || state.lang !== lang) return;
   sets = sets.filter((s) => !IS_POCKET(s.id)).reverse(); // i più recenti in alto; niente Pokémon TCG Pocket (gioco digitale)
+  // in ordine di uscita (TCGdex non le elenca in ordine per le lingue asiatiche): date dal ramo "prezzi"
+  const dates = (await getRaw('uscite.json', 1).catch(() => null))?.[lang];
+  if (dates) {
+    const pos = new Map(sets.map((s, i) => [s.id, i]));
+    sets.sort((a, b) => (dates[b.id] || '').localeCompare(dates[a.id] || '') || pos.get(a.id) - pos.get(b.id));
+  }
 
   const ownedBySet = new Map();
   for (const r of owned.values()) if (r.lang === lang) ownedBySet.set(r.setId, (ownedBySet.get(r.setId) || 0) + 1);
