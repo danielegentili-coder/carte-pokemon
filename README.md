@@ -14,6 +14,7 @@ Web app offline per catalogare le carte Pokémon TCG (italiano, giapponese, cine
 - Copie gradate: casa di gradazione, voto, certificato e valore (che sostituisce il prezzo Cardmarket nel valore della collezione).
 - Espansioni in ordine di uscita, dalla più recente: le date sono raccolte ogni giorno (`scripts/uscite.mjs`) nel file `uscite.json` del ramo `prezzi`.
 - Foto delle carte giapponesi, coreane e cinesi che TCGdex non ha: ogni giorno `scripts/foto.mjs` cerca la stessa carta in italiano o inglese (stesso Pokémon, PS e illustratore; per gli Allenatori il nome si ricava confrontando le stampe dello stesso illustratore), controlla che il file esista e scrive `foto.json` nel ramo `prezzi` (per le cinesi il Pokémon si ricava dal nome, con `nomi.json`).
+- Prezzi delle carte che TCGdex non collega a Cardmarket (es. Torchic ☆, Shiny Vault): ogni giorno `scripts/cardmarket.mjs` le cerca nell'elenco ufficiale dei prodotti Cardmarket (stessa espansione, stesso nome e stessi attacchi, un solo prodotto possibile e non già usato da un'altra carta) e scrive `cm-map.json` nel ramo `prezzi`; prezzo di oggi e storico vengono poi dal listino giornaliero.
 - Ricerca per nome: per giapponese, cinese e coreano si scrive il nome italiano del Pokémon (anche con ex, V, GX, Mega, Alola…), grazie a `nomi.json` generato da `scripts/nomi.mjs` con i dati di PokeAPI.
 - Backup ed import in un file JSON dalla scheda "Backup".
 

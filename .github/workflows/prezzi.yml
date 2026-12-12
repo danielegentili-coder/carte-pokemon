@@ -49,6 +49,11 @@ jobs:
         timeout-minutes: 25
         run: node scripts/foto.mjs data
 
+      - name: Prodotti Cardmarket delle carte senza prezzo su TCGdex (abbinati per nome e attacchi)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node scripts/cardmarket.mjs data
+
       - name: Pubblica (un solo commit, così il repository resta leggero)
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

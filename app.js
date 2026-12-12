@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 40; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 41; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -461,6 +461,30 @@ function buildVariants(d) {
 }
 const defVariant = (vs) => vs.find((v) => /^normal/i.test(v.label)) || vs[0];
 
+// Prodotto Cardmarket delle carte per cui TCGdex non lo indica, trovato su GitHub nel listino Cardmarket (cm-map.json)
+let cmMap = {};
+let cmMapP;
+function loadCmMap() {
+  cmMapP ||= getRaw('cm-map.json', 1).then((d) => { if (d?.m) cmMap = d.m; }).catch(() => {});
+  return cmMapP;
+}
+const cmProd = (id) => (id && cmMap[id]) || null;
+// Varianti senza prodotto: uso quello del listino e il suo prezzo di oggi
+async function addCmPrices(variants, id) {
+  await loadCmMap();
+  const prod = cmProd(id);
+  if (!prod || variants.some((v) => v.product)) return false;
+  const lp = await latestPrices();
+  if (!lp?.[prod]) return false;
+  if (!variants.some((v) => v.id !== 'firstEdition')) variants.unshift({ id: 'normal', label: 'Normale', reverse: false, avg1: null, avg7: null, avg30: null });
+  for (const v of variants) {
+    if (v.id === 'firstEdition') continue;
+    v.product = prod;
+    v.price = priceFromLatest(lp, { prod, rev: v.reverse ? 1 : 0 });
+  }
+  return true;
+}
+
 // Informazioni su varianti e prezzi di una carta del catalogo
 const infoCache = new Map();
 function cardInfo(lang, cardId, force = false) {
@@ -472,17 +496,18 @@ function cardInfo(lang, cardId, force = false) {
     let src = lang;
     if (!hasPricing(d) && FALLBACK[lang]) {
       const f = await getJSON(path(FALLBACK[lang]), PRICE_MAX_AGE, force).catch(() => null);
-      if (hasPricing(f)) { d = f; src = FALLBACK[lang]; }
+      if (hasPricing(f) || (!d && f)) { d = f; src = FALLBACK[lang]; }
     }
     if (!d) return null;
     const variants = buildVariants(d);
+    const cm = (lang === 'it' || lang === 'en') && await addCmPrices(variants, d.id);
     const updated = (d.variants_detailed || []).map((v) => v.pricing?.cardmarket?.updated).find(Boolean) || d.pricing?.cardmarket?.updated || null;
     return {
       variants, updated,
       // per cinese e coreano il prodotto Cardmarket è quello giapponese/inglese: è solo una stima
-      estimate: lang === 'zh-tw' || lang === 'zh-cn' || lang === 'ko' || src !== lang,
+      estimate: lang === 'zh-tw' || lang === 'zh-cn' || lang === 'ko' || (src !== lang && lang !== 'it'),
       allLangs: lang === 'it' || src === 'en',
-      src,
+      src, cm,
     };
   })();
   infoCache.set(k, p);
@@ -797,7 +822,7 @@ function cardMeta(lang, id) {
       r: d.rarity || null, c: d.category || null, tt: d.trainerType || d.energyType || null,
       dex: d.dexId || null, il: d.illustrator || null, hp: d.hp || null,
       name: d.name || null, set: d.set?.id || null, setName: d.set?.name || null, localId: d.localId,
-      img: d.image || null, prod: dv?.product || null, rev: dv?.reverse ? 1 : 0,
+      img: d.image || null, prod: dv?.product || (bl === 'en' && cmProd(d.id)) || null, rev: dv?.reverse ? 1 : 0,
     };
     await idbPut('cache', { url: ck, at: Date.now(), data: m });
     return m;
@@ -1016,8 +1041,9 @@ function latestPrices() {
   return latestP;
 }
 const priceFromLatest = (lp, m) => {
-  if (!lp || !m?.prod || !lp[m.prod]) return null;
-  const [t, h] = lp[m.prod];
+  const prod = m?.prod || (m?.set && cmProd(`${m.set}-${m.localId}`));
+  if (!lp || !prod || !lp[prod]) return null;
+  const [t, h] = lp[prod];
   const c = m.rev ? (h || t) : (t || h);
   return c ? c / 100 : null;
 };
@@ -2396,7 +2422,7 @@ function openCard(rec, card, after) {
       ${avg.length ? `<div class="cp-avg">${avg.map(([k, x]) => `<span>Media ${k} <b>${fmtEur(x)}</b></span>`).join('')}</div>` : ''}
       <div class="cp-range"><span id="cRangeInfo"></span><div class="seg">${RANGES.map(([r]) => `<button data-crange="${r}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div></div>
       <div id="cChart"></div>
-      <div class="cp-note">${info.estimate ? 'Stima: Cardmarket non vende questa lingua, è il prezzo della versione ' + (FB_NAME[info.src] || info.src) + '. ' : info.allLangs ? 'Su Cardmarket la versione italiana è insieme alle altre lingue: prezzo indicativo. ' : ''}Fonte: Cardmarket via TCGdex${variants.length > 1 ? ' · tocca una variante per vederne il prezzo' : ''}.</div>`;
+      <div class="cp-note">${info.estimate ? 'Stima: Cardmarket non vende questa lingua, è il prezzo della versione ' + (FB_NAME[info.src] || info.src) + '. ' : info.allLangs ? 'Su Cardmarket la versione italiana è insieme alle altre lingue: prezzo indicativo. ' : ''}Fonte: ${info.cm ? 'listino Cardmarket (carta abbinata per nome e attacchi)' : 'Cardmarket via TCGdex'}${variants.length > 1 ? ' · tocca una variante per vederne il prezzo' : ''}.</div>`;
     box.querySelectorAll('[data-crange]').forEach((b) => { b.onclick = () => { state.cardRange = b.dataset.crange; drawPrice(); }; });
     const paint = (all) => {
       const pts = all.filter((p) => p.d !== localDate());
@@ -2841,7 +2867,7 @@ function showUpdateBar(v) {
   window.addEventListener('focus', () => checkVersion());
   setInterval(checkVersion, 30 * 60 * 1000);
   // le foto di ripiego delle giapponesi servono già al primo disegno (ma non aspetto più di un secondo e mezzo)
-  await Promise.all([loadOwned(), Promise.race([fotoAsia(), new Promise((r) => setTimeout(r, 1500))])]);
+  await Promise.all([loadOwned(), Promise.race([Promise.all([fotoAsia(), loadCmMap()]), new Promise((r) => setTimeout(r, 1500))])]);
   updateWishDot();
   render();
   repairImages().catch(() => {});
