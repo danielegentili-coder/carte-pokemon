@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 42; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 43; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -2078,6 +2078,7 @@ async function renderRarityGroup(g, scope, preset) {
       <div class="set-prices"><div><span>Mancano</span><b>${sm.total - sm.have}</b></div><div><span>Per completare</span><b>${fmtEur(sm.missValue, true)}</b></div>
         <div class="sp-load" id="altLoad">Prezzo più basso tra le lingue, con la bandiera della lingua${sm.unpriced ? ` · ${sm.unpriced} senza prezzo` : ''}</div></div>
       <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}</div>
+      ${g.k === 'fullart' && shown.length ? `<div class="fa-row"><span class="grow"></span><button class="chip" id="selFa">${icon('x')}Togli le non full art</button></div>` : ''}
       <div class="grid" id="grid">${shown.slice(0, limit).map(conceptTile).join('')}</div>
       ${shown.length > limit ? `<p class="center" style="margin-top:18px"><button class="btn secondary" id="more">Mostra altre ${Math.min(PAGE, shown.length - limit)} (ne restano ${shown.length - limit})</button></p>` : ''}
       ${!shown.length ? emptyHTML(filt === 'mancanti' ? 'Le hai tutte!' : 'Nessuna carta', '') : ''}`;
@@ -2091,6 +2092,19 @@ async function renderRarityGroup(g, scope, preset) {
       if (rest > 0) $('#more').textContent = `Mostra altre ${Math.min(PAGE, rest)} (ne restano ${rest})`; else $('#more').parentNode.remove();
     };
     view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.rarFilters[fk] = b.dataset.f; renderRarityGroup(g, scope, list); }; });
+    // full art segnate per sbaglio: le tolgo tutte insieme (per le carte uguali in più lingue vale per tutte)
+    if ($('#selFa')) $('#selFa').onclick = () => startSelect({
+      root: $('#grid'), attr: 'data-c',
+      actions: [{ label: 'Non sono full art', run: async (ids) => {
+        const gone = new Set(ids);
+        const items = list.filter((c) => gone.has(c.idk)).flatMap((c) => (c.idk.startsWith('solo:') ? c.members : [c.members[0]]));
+        await bulkFullArt(items.map((m) => ({ lang: m.lang, id: m.id })), false);
+        for (let i = list.length - 1; i >= 0; i--) if (gone.has(list[i].idk)) list.splice(i, 1);
+        if (scope.all) rarMem.set('fullart', list);
+        $('#grid').querySelectorAll('.tile[data-c]').forEach((t) => { if (gone.has(t.dataset.c)) t.remove(); });
+      } }],
+      after: () => { faChanged = false; renderRarityGroup(g, scope, list); },
+    });
     bindTiles(view);
   };
   // molte carte (le full art sono quasi 3000): le mostro a pagine
