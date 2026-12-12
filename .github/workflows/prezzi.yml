@@ -1,0 +1,48 @@
+# Ogni giorno salva i prezzi Cardmarket di tutte le carte Pokémon nel ramo "prezzi",
+# da cui l'app costruisce lo storico di ogni carta e della collezione.
+name: Prezzi giornalieri
+
+on:
+  schedule:
+    - cron: '23 5 * * *'   # 5:23 UTC: Cardmarket pubblica il listino verso le 3 di notte
+  workflow_dispatch:        # avvio a mano dalla scheda Actions
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prezzi
+  cancel-in-progress: false
+
+jobs:
+  prezzi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Recupera lo storico salvato finora
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin prezzi >/dev/null; then
+            git fetch --depth=1 origin prezzi
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+
+      - name: Aggiunge i prezzi di oggi
+        run: node scripts/prezzi.mjs data
+
+      - name: Pubblica (un solo commit, così il repository resta leggero)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data
+          git init -q -b prezzi
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Prezzi del $(jq -r .last meta.json)"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" prezzi

@@ -184,15 +184,17 @@ function buildVariants(d) {
   const out = [];
   for (const v of d.variants_detailed || []) {
     const cm = v.pricing?.cardmarket;
+    const reverse = /reverse/i.test(v.type || '');
     out.push({
-      id: v.variantId || variantLabel(v), label: variantLabel(v),
-      price: cmPrice(cm, /reverse/i.test(v.type || '')),
+      id: v.variantId || variantLabel(v), label: variantLabel(v), reverse,
+      product: v.thirdParty?.cardmarket || cm?.idProduct || null,
+      price: cmPrice(cm, reverse),
       avg1: cm?.avg1 ?? null, avg7: cm?.avg7 ?? null, avg30: cm?.avg30 ?? null,
     });
   }
   if (!out.length && d.variants) { // schede vecchie: solo i flag
     const cm = d.pricing?.cardmarket;
-    const add = (id, label, reverse) => out.push({ id, label, price: cmPrice(cm, reverse), avg1: null, avg7: null, avg30: null });
+    const add = (id, label, reverse) => out.push({ id, label, reverse, product: cm?.idProduct || null, price: cmPrice(cm, reverse), avg1: null, avg7: null, avg30: null });
     if (d.variants.normal) add('normal', 'Normale', false);
     if (d.variants.reverse) add('reverse', 'Reverse', true);
     if (d.variants.holo) add('holo', 'Holo', false);
@@ -237,6 +239,10 @@ function rememberPrices(key, info) {
   for (const v of info.variants) if (v.price != null) m[v.id] = v.price;
   const dv = defVariant(info.variants);
   if (dv && dv.price != null) m._def = dv.price;
+  if (dv) m._dvid = dv.id;
+  // prodotto Cardmarket di ogni variante, per lo storico dal ramo "prezzi"
+  m._prod = {};
+  for (const v of info.variants) if (v.product) m._prod[v.id] = [v.product, v.reverse ? 1 : 0];
   prices.set(key, m);
 }
 
@@ -285,6 +291,90 @@ async function loadHistory() {
     pricesDate = last.at || last.date;
   }
 }
+
+/* ---- Storico raccolto ogni giorno da GitHub (ramo "prezzi" del repository) ---- */
+const RAW = 'https://raw.githubusercontent.com/danielegentili-coder/carte-pokemon/prezzi/';
+async function getRaw(file, maxAgeDays = 0.25) {
+  const url = RAW + file;
+  const cached = await idbGet('cache', url).catch(() => null);
+  if (cached && Date.now() - cached.at < maxAgeDays * DAY) return cached.data;
+  try {
+    const r = await fetch(url);
+    if (r.status === 404) { await idbPut('cache', { url, at: Date.now(), data: null }); return null; }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    await idbPut('cache', { url, at: Date.now(), data });
+    return data;
+  } catch (e) {
+    if (cached) return cached.data;
+    throw e;
+  }
+}
+let serverMeta;
+async function getServerMeta() {
+  if (serverMeta === undefined) serverMeta = getRaw('meta.json').catch(() => null);
+  return serverMeta;
+}
+const shardCache = new Map();
+function getShard(year, g) {
+  const k = year + '/' + g;
+  if (!shardCache.has(k)) shardCache.set(k, getRaw(`h/${year}/${g}.json`, 0.25).catch(() => null));
+  return shardCache.get(k);
+}
+const dayDate = (year, idx) => localDate(new Date(year, 0, 1 + idx));
+// Prezzo giorno per giorno di un prodotto Cardmarket: [{ d, v }]
+async function serverSeries(product, reverse) {
+  const meta = await getServerMeta();
+  if (!meta || !product) return [];
+  const y0 = +meta.first.slice(0, 4), y1 = +meta.last.slice(0, 4);
+  const g = Math.floor(product / (meta.shard || 200));
+  const out = [];
+  for (let y = y0; y <= y1; y++) {
+    const sh = await getShard(y, g);
+    if (!sh) continue;
+    const t = sh.t?.[product] || [], h = sh.h?.[product] || [];
+    const len = Math.max(t.length, h.length);
+    for (let i = 0; i < len; i++) {
+      const a = t[i] || 0, b = h[i] || 0;
+      const c = reverse ? (b || a) : (a || b);
+      if (c) out.push({ d: dayDate(y, sh.s + i), v: c / 100 });
+    }
+  }
+  return out;
+}
+// Unisce lo storico del server con quello salvato sul telefono (vince il server)
+function mergeSeries(server, local) {
+  const m = new Map(local.map((p) => [p.d, p.v]));
+  for (const p of server) m.set(p.d, p.v);
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([d, v]) => ({ d, v }));
+}
+// Storico del valore delle carte che hai OGGI, ai prezzi di ogni giorno (così i grafici seguono solo i prezzi)
+async function collectionSeries() {
+  const items = [];
+  let fixed = 0;
+  for (const r of owned.values()) {
+    if (r.custom) { fixed += (r.manualValue || 0) * (r.qty || 0); continue; }
+    const m = prices.get(r.key) || {};
+    for (const [vid0, q] of Object.entries(variantQty(r))) {
+      const vid = vid0 === 'std' ? m._dvid : vid0;
+      const pr = vid && m._prod?.[vid];
+      if (pr) items.push({ prod: pr[0], rev: !!pr[1], q });
+      else fixed += (priceOf(r.key, vid0) || 0) * q; // senza storico: conto il prezzo di oggi
+    }
+  }
+  if (!items.length) return [];
+  const series = await Promise.all(items.map((it) => serverSeries(it.prod, it.rev).catch(() => [])));
+  const days = [...new Set(series.flat().map((p) => p.d))].sort();
+  if (!days.length) return [];
+  const maps = series.map((sr) => new Map(sr.map((p) => [p.d, p.v])));
+  const last = series.map((sr) => (sr.length ? sr[0].v : 0)); // prima del primo prezzo uso il primo noto
+  return days.map((d) => {
+    let tot = fixed;
+    items.forEach((it, i) => { const v = maps[i].get(d); if (v != null) last[i] = v; tot += last[i] * it.q; });
+    return { d, v: Math.round(tot * 100) / 100 };
+  });
+}
+
 const priceJob = { running: false, done: 0, total: 0, listeners: new Set() };
 function notifyPrices() { for (const f of priceJob.listeners) f(); }
 async function refreshPrices(force = false) {
@@ -581,14 +671,25 @@ function paintPrices(root = view) {
 
 /* ============ Valore della collezione ============ */
 const RANGES = [['1M', 31], ['3M', 92], ['1A', 366], ['Tutto', 1e6]];
-function valueCardHTML() {
+const rangeFrom = (r) => localDate(new Date(Date.now() - RANGES.find((x) => x[0] === r)[1] * DAY));
+let colSeries = null; // storico della collezione calcolato dai prezzi del server (null = non ancora)
+let colSeriesKey = '';
+function valuePoints() {
+  const t = collectionTotals();
+  const today = localDate();
+  let pts;
+  if (colSeries && colSeries.length) {
+    // prima dell'inizio della raccolta sul server uso i valori salvati sul telefono
+    const first = colSeries[0].d;
+    pts = hist.filter((h) => h.date < first).map((h) => ({ d: h.date, v: h.value })).concat(colSeries);
+  } else pts = hist.map((h) => ({ d: h.date, v: h.value }));
+  pts = pts.filter((p) => p.d !== today);
+  if (t.priced) pts.push({ d: today, v: t.value });
+  return pts.filter((p) => p.d >= rangeFrom(state.range || '3M'));
+}
+function valueCardHTML(pts) {
   const t = collectionTotals();
   const range = state.range || '3M';
-  const days = RANGES.find((r) => r[0] === range)[1];
-  const from = localDate(new Date(Date.now() - days * DAY));
-  const pts = hist.filter((h) => h.date >= from).map((h) => ({ d: h.date, v: h.value }));
-  // valore di oggi sempre aggiornato con i prezzi in memoria
-  if (pts.length && pts[pts.length - 1].d === localDate()) pts[pts.length - 1].v = t.value; else if (t.priced) pts.push({ d: localDate(), v: t.value });
   const first = pts[0];
   const delta = pts.length >= 2 ? t.value - first.v : null;
   const pct = delta != null && first.v > 0 ? (delta / first.v) * 100 : null;
@@ -608,6 +709,7 @@ function valueCardHTML() {
       <div class="seg" role="tablist">${RANGES.map(([r]) => `<button data-range="${r}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div>
     </div>
     <div id="vcChart"></div>
+    ${colSeries && colSeries.length ? '<div class="vc-cap">Le carte che hai oggi, ai prezzi di ogni giorno: il grafico segue solo i prezzi, non le carte aggiunte.</div>' : ''}
     ${filt}
     ${t.paid ? `<div class="vc-row"><span>Pagato (carte con prezzo pagato)</span><b>${fmtEur(t.paid)}</b></div><div class="vc-row"><span>Guadagno o perdita</span><b class="${t.paidValue - t.paid >= 0 ? 'pos' : 'neg'}">${fmtSigned(t.paidValue - t.paid)}</b></div>` : ''}
     ${t.unpriced ? `<div class="vc-row muted"><span>Carte senza prezzo (non contate)</span><b>${t.unpriced}</b></div>` : ''}
@@ -616,17 +718,18 @@ function valueCardHTML() {
 function drawValueCard() {
   const box = $('#valueCard');
   if (!box) return;
-  box.innerHTML = valueCardHTML();
-  const range = state.range || '3M';
-  const days = RANGES.find((r) => r[0] === range)[1];
-  const from = localDate(new Date(Date.now() - days * DAY));
-  const t = collectionTotals();
-  const pts = hist.filter((h) => h.date >= from && h.date !== localDate()).map((h) => ({ d: h.date, v: h.value }));
-  if (t.priced) pts.push({ d: localDate(), v: t.value });
+  const pts = valuePoints();
+  box.innerHTML = valueCardHTML(pts);
   $('#vcChart').appendChild(lineChart(pts));
   box.querySelectorAll('[data-range]').forEach((b) => { b.onclick = () => { state.range = b.dataset.range; drawValueCard(); }; });
   const rb = $('#vcRefresh');
-  if (rb) rb.onclick = () => refreshPrices(true);
+  if (rb) rb.onclick = () => { serverMeta = undefined; shardCache.clear(); colSeries = null; colSeriesKey = ''; refreshPrices(true); };
+  // storico dal server: lo calcolo una volta per composizione della collezione
+  const key = [...owned.values()].map((r) => r.key + JSON.stringify(variantQty(r))).join('|') + '#' + prices.size;
+  if (key !== colSeriesKey && !priceJob.running) {
+    colSeriesKey = key;
+    collectionSeries().then((sr) => { colSeries = sr; if ($('#valueCard') && colSeriesKey === key) drawValueCard(); }).catch(() => {});
+  }
 }
 
 /* ============ Collezione ============ */
@@ -1017,18 +1120,37 @@ function openCard(rec, card, after) {
     if (variants === null) { box.innerHTML = `<div class="cp-main"><span class="spin sm"></span><span>Carico varianti e prezzi…</span></div>`; return; }
     if (!info || !variants.length) { box.innerHTML = `<div class="cp-main"><span>Prezzo non disponibile${navigator.onLine ? '' : ' (sei offline)'}</span></div>`; return; }
     const v = variants.find((x) => x.id === chartVid) || defVariant(variants);
-    const pts = hist.filter((h) => h.cards?.[rec.key]?.[v.id] != null || (v === defVariant(variants) && h.cards?.[rec.key]?._def != null))
+    const isDef = v === defVariant(variants);
+    const localPts = hist.filter((h) => h.cards?.[rec.key]?.[v.id] != null || (isDef && h.cards?.[rec.key]?._def != null))
       .map((h) => ({ d: h.date, v: h.cards[rec.key][v.id] ?? h.cards[rec.key]._def }));
-    if (v.price != null && (!pts.length || pts[pts.length - 1].d !== localDate())) pts.push({ d: localDate(), v: v.price });
     const avg = [['ieri', v.avg1], ['7 gg', v.avg7], ['30 gg', v.avg30]].filter((x) => x[1] != null);
     const tr = v.price != null && v.avg30 ? v.price - v.avg30 : null;
+    const range = state.cardRange || 'Tutto';
     box.innerHTML = `
       <div class="cp-main"><b>${fmtEur(v.price)}</b><span>${variants.length > 1 ? esc(v.label) + ' · ' : ''}prezzo di tendenza</span>
-        ${tr != null && Math.abs(tr) >= 0.01 ? `<em class="delta ${tr > 0 ? 'up' : 'down'}">${tr > 0 ? '▲' : '▼'} ${fmtSigned(tr)} sul mese</em>` : ''}</div>
+        ${tr != null && Math.abs(tr) >= 0.01 ? `<em class="delta ${tr > 0 ? 'up' : 'down'}">${tr > 0 ? '▲' : '▼'} ${fmtSigned(tr)} rispetto alla media del mese</em>` : ''}</div>
       ${avg.length ? `<div class="cp-avg">${avg.map(([k, x]) => `<span>Media ${k} <b>${fmtEur(x)}</b></span>`).join('')}</div>` : ''}
+      <div class="cp-range"><span id="cRangeInfo"></span><div class="seg">${RANGES.map(([r]) => `<button data-crange="${r}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div></div>
       <div id="cChart"></div>
       <div class="cp-note">${info.estimate ? 'Stima: Cardmarket non vende questa lingua, è il prezzo della versione ' + (FB_NAME[info.src] || info.src) + '. ' : info.allLangs ? 'Su Cardmarket la versione italiana è insieme alle altre lingue: prezzo indicativo. ' : ''}Fonte: Cardmarket via TCGdex${variants.length > 1 ? ' · tocca una variante per vederne il prezzo' : ''}.</div>`;
-    $('#cChart', dlg).appendChild(lineChart(pts, { height: 110 }));
+    box.querySelectorAll('[data-crange]').forEach((b) => { b.onclick = () => { state.cardRange = b.dataset.crange; drawPrice(); }; });
+    const paint = (all) => {
+      const pts = all.filter((p) => p.d !== localDate());
+      if (v.price != null) pts.push({ d: localDate(), v: v.price });
+      const shown = pts.filter((p) => p.d >= rangeFrom(range));
+      const ch = $('#cChart', dlg);
+      if (!ch) return;
+      ch.innerHTML = '';
+      ch.appendChild(lineChart(shown, { height: 110 }));
+      const info2 = $('#cRangeInfo', dlg);
+      if (info2 && shown.length >= 2 && shown[0].v > 0) {
+        const d = shown[shown.length - 1].v - shown[0].v, pc = (d / shown[0].v) * 100;
+        info2.innerHTML = `<span class="delta ${d > 0.004 ? 'up' : d < -0.004 ? 'down' : ''}">${d > 0.004 ? '▲' : d < -0.004 ? '▼' : '■'} ${fmtSigned(d)} (${pc >= 0 ? '+' : '−'}${Math.abs(pc).toFixed(1).replace('.', ',')}%)</span>`;
+      }
+    };
+    paint(localPts);
+    const vid = v.id;
+    serverSeries(v.product, v.reverse).then((sr) => { if (dlg.open && chartVid === vid || (dlg.open && !chartVid)) paint(mergeSeries(sr, localPts)); }).catch(() => {});
   };
 
   /* ---- wishlist ---- */
