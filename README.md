@@ -5,6 +5,9 @@ Web app offline per catalogare le carte Pokémon TCG (italiano, giapponese, cine
 - La collezione resta solo sul telefono (IndexedDB) e non viene inviata da nessuna parte.
 - Catalogo e immagini da [TCGdex](https://tcgdex.dev/); se manca un'immagine si usa quella inglese (per l'italiano) o giapponese (per coreano e cinese tradizionale). Per il giapponese, se il catalogo non indica l'immagine, l'app prova comunque l'indirizzo standard di TCGdex.
 - Wishlist: dalla scheda di una carta tocca "☆ Aggiungi alla wishlist"; quando segni la prima copia la carta esce da sola dalla wishlist.
+- Varianti (normale, reverse, Poké Ball, Master Ball, holo, 1ª edizione…) con le copie di ciascuna, lette dalla scheda della carta su TCGdex.
+- Prezzi: tendenza di Cardmarket (in euro) per ogni variante, costo per completare un'espansione e per la wishlist, valore della collezione. Per l'italiano il prezzo è quello di tutte le lingue; per cinese e coreano è una stima dalla versione giapponese.
+- Storico: ogni giorno in cui apri l'app viene salvato il valore della collezione e dei prezzi delle carte, da cui i grafici.
 - Backup ed import in un file JSON dalla scheda "Backup".
 
 ## Installazione su iPhone
