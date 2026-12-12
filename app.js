@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 39; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 40; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -2186,6 +2186,14 @@ async function renderCardSearch() {
   $('#cq').oninput = (e) => { state.cardQ = e.target.value; if (cards) draw(); };
   try {
     [cards, nomi] = await Promise.all([getJSON(`/${lang}/cards`, 3), NOMI_COL[lang] ? loadNomi() : []]);
+    // espansioni senza carte in italiano (Team Rocket Returns, Neo, EX…): aggiungo le carte inglesi, come nel catalogo
+    const fb = lang === 'it' ? 'en' : null;
+    if (fb) {
+      const setOf = (id) => id.slice(0, id.lastIndexOf('-'));
+      const have = new Set(cards.map((c) => setOf(c.id)));
+      const other = await getJSON(`/${fb}/cards`, 3).catch(() => []);
+      cards = cards.concat((other || []).filter((c) => !have.has(setOf(c.id)) && !IS_POCKET(c.id)).map((c) => ({ ...c, fbLang: fb })));
+    }
   } catch (e) {
     $('#out').innerHTML = emptyHTML('Elenco non raggiungibile', `Riprova quando sei connessa. <span class="muted">(${esc(e.message)})</span>`);
     return;
@@ -2200,16 +2208,16 @@ async function renderCardSearch() {
     const ids = new Set(byIt.map((c) => c.id));
     const res = byIt.concat(direct.filter((c) => !ids.has(c.id))).slice(0, 120);
     if (!res.length) { out.innerHTML = emptyHTML('Nessuna carta trovata', NOMI_COL[lang] ? 'Controlla il nome italiano del Pokémon.' : 'Controlla il nome.'); return; }
-    out.innerHTML = `<div class="grid">${res.map((c) => tileHTML({ ...c, lang, imageLang: c.image ? lang : null }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)))).join('')}</div>`;
+    out.innerHTML = `<div class="grid">${res.map((c) => tileHTML({ ...c, lang, imageLang: c.image ? c.fbLang || lang : null }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)))).join('')}</div>`;
     out.querySelectorAll('.tile').forEach((t) => {
       t.onclick = async () => {
         const c = res.find((x) => x.id === t.dataset.id);
         let rec = owned.get(ownKey(lang, c.id)) || wishRec(ownKey(lang, c.id));
         if (!rec) {
           const setIdGuess = c.id.includes('-') ? c.id.slice(0, c.id.lastIndexOf('-')) : '';
-          rec = { key: ownKey(lang, c.id), lang, cardId: c.id, setId: setIdGuess, setName: setIdGuess, localId: c.localId, name: c.name, image: c.image || null, imageLang: c.image ? lang : null, qty: 0, note: '' };
+          rec = { key: ownKey(lang, c.id), lang, cardId: c.id, setId: setIdGuess, setName: setIdGuess, localId: c.localId, name: c.name, image: c.image || null, imageLang: c.image ? c.fbLang || lang : null, qty: 0, note: '' };
           try {
-            const full = await getJSON(`/${lang}/cards/${encodeURIComponent(c.id)}`, 30);
+            const full = await getJSON(`/${c.fbLang || lang}/cards/${encodeURIComponent(c.id)}`, 30);
             if (full.set) { rec.setId = full.set.id; rec.setName = full.set.name || full.set.id; }
             if (!rec.image && full.set?.serie?.id && full.localId) { rec.image = guessImage(lang, full.set.serie.id, full.set.id, full.localId); rec.imageLang = lang; }
           } catch { /* offline: tengo il codice dedotto */ }
