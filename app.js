@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 15; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 16; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -12,8 +12,8 @@ const LANGS = [
 ];
 // Se manca l'immagine in una lingua uso quella di una lingua "sorella" con gli stessi codici set/numeri
 const FALLBACK = { it: 'en', ko: 'ja', 'zh-tw': 'ja' };
-const FB_LABEL = { en: 'EN', ja: 'JP' };
-const FB_NAME = { en: 'inglese', ja: 'giapponese' };
+const FB_LABEL = { en: 'EN', ja: 'JP', it: 'IT', de: 'DE', fr: 'FR', 'zh-tw': 'TW' };
+const FB_NAME = { en: 'inglese', ja: 'giapponese', it: 'italiana', de: 'tedesca', fr: 'francese', 'zh-tw': 'cinese' };
 const DAY = 86400000;
 const BACKUP_FORMAT = 'le-mie-carte';
 
@@ -225,17 +225,68 @@ document.addEventListener('error', (e) => {
     const next = alts.shift();
     im.dataset.alts = JSON.stringify(alts);
     if (next) {
-      im.onload = () => { saveImgFix(orig, next); im.onload = null; };
+      im.onload = () => { saveImgFix(orig, next); im.onload = null; markImgLang(im, next); };
       im.src = `${next}/${mm[2]}.webp`;
+      return;
+    }
+    // carta asiatica senza foto: cerco la stessa carta in italiano
+    const om = IMG_RE.exec(orig);
+    if (om && ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.itTried) {
+      im.dataset.itTried = '1';
+      italianTwin(`${om[3]}-${om[4]}`).then((base) => {
+        if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); return showNoImage(im); }
+        im.dataset.alts = JSON.stringify(imgAlternatives(base));
+        im.onload = () => { saveImgFix(orig, base); im.onload = null; markImgLang(im, base); };
+        im.src = `${base}/${mm[2]}.webp`;
+      });
       return;
     }
     if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); // non trovata: riprovo fra una settimana
   }
+  showNoImage(im);
+}, true);
+function showNoImage(im) {
   if (im.classList.contains('thumb')) { im.style.visibility = 'hidden'; return; }
   const box = im.closest('.tile .img');
   if (box) { box.classList.remove('has'); box.textContent = box.dataset.alt || ''; return; }
   if (im.classList.contains('big')) im.remove();
-}, true);
+}
+// Lingua dell'immagine mostrata, se diversa da quella della carta (es. "IT" su una carta giapponese)
+const urlLang = (u) => /^https:\/\/assets\.tcgdex\.net\/([^/]+)\//.exec(u || '')?.[1] || null;
+function markImgLang(im, url) {
+  const tile = im.closest('.tile');
+  const L = urlLang(url);
+  if (!tile || !L || L === tile.dataset.lang || tile.querySelector('.fb')) return;
+  tile.insertAdjacentHTML('beforeend', `<div class="fb">${FB_LABEL[L] || L.toUpperCase()}</div>`);
+}
+// La stessa carta in italiano (stesso Pokémon, PS, illustratore e rarità), per le carte giapponesi senza foto
+const twinQueue = [];
+let twinRunning = 0;
+function italianTwin(jaId) {
+  const key = 'twin:' + jaId;
+  const known = localStorage.getItem(key);
+  if (known !== null) return Promise.resolve(known || null);
+  return new Promise((res) => {
+    twinQueue.push(async () => {
+      let base = null;
+      try {
+        const { exact } = await findAlternatives('ja', jaId);
+        const c = exact.find((x) => x.image) || exact[0];
+        if (c) base = c.image ? c.image.replace('assets.tcgdex.net/en/', 'assets.tcgdex.net/it/') : null;
+        localStorage.setItem(key, base || '');
+      } catch { /* rete assente: riprovo un'altra volta */ }
+      res(base);
+    });
+    pumpTwins();
+  });
+}
+function pumpTwins() {
+  while (twinRunning < 3 && twinQueue.length) {
+    const job = twinQueue.shift();
+    twinRunning++;
+    job().finally(() => { twinRunning--; pumpTwins(); });
+  }
+}
 
 
 /* ============ Varianti e prezzi ============ */
@@ -916,12 +967,13 @@ function tileHTML(c, rec, wished, priceKey, priceMode = 'unit') {
   const q = rec ? rec.qty : 0;
   const src = rec && rec.photo ? rec.photo : img(c.image);
   const alt = c.name || c.localId || '';
+  const shownLang = rec && rec.photo ? null : (urlLang(src) || c.imageLang);
   return `
-    <div class="tile${q ? ' owned' : ''}" data-id="${esc(c.id)}">
+    <div class="tile${q ? ' owned' : ''}" data-id="${esc(c.id)}" data-lang="${esc(c.lang || '')}">
       <div class="img${src ? ' has' : ''}" data-alt="${esc(alt)}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(alt)}</div>
       ${q ? `<div class="qty">${q}</div>` : ''}
       ${wished && !q ? `<div class="wish">${icon('star-fill')}</div>` : ''}
-      ${c.imageLang && c.imageLang !== c.lang && FB_LABEL[c.imageLang] && !(rec && rec.photo) ? `<div class="fb">${FB_LABEL[c.imageLang]}</div>` : ''}
+      ${shownLang && shownLang !== c.lang && FB_LABEL[shownLang] ? `<div class="fb">${FB_LABEL[shownLang]}</div>` : ''}
       <div class="cap">${c.localId ? `<b>${esc(c.localId)}</b> ` : ''}${esc(c.name || '')}</div>
       ${priceKey ? `<div class="pr" data-pk="${esc(priceKey)}" data-pm="${priceMode}"></div>` : ''}
     </div>`;
@@ -1288,7 +1340,7 @@ async function renderSet(lang, setId, force = false) {
     return filt === 'tutte' || (filt === 'possedute' ? o : !o);
   });
   const grid = $('#grid');
-  grid.innerHTML = shown.map((c) => tileHTML(c, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)), ownKey(lang, c.id))).join('');
+  grid.innerHTML = shown.map((c) => tileHTML({ ...c, lang }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)), ownKey(lang, c.id))).join('');
   paintPrices(grid);
 
   // Prezzi di tutte le carte dell'espansione: arrivano un po' alla volta
@@ -1635,7 +1687,7 @@ function openCard(rec, card, after) {
       ${src ? `<div class="art"><img class="big" src="${esc(src)}" alt=""></div>` : ''}
       <div class="name">${esc(rec.name || rec.localId || 'Carta')}</div>
       <div class="meta">${l.flag} ${esc(rec.setName || rec.setId || '')} · n° ${esc(rec.localId || '?')}${rec.custom ? ' · aggiunta a mano' : ''}</div>
-      ${rec.imageLang && rec.imageLang !== rec.lang && FB_NAME[rec.imageLang] && !rec.photo ? `<div class="meta fbn">Immagine della versione ${FB_NAME[rec.imageLang]}</div>` : ''}
+      ${(() => { const L = urlLang(src) || rec.imageLang; return L && L !== rec.lang && FB_NAME[L] && !rec.photo ? `<div class="meta fbn">Immagine della versione ${FB_NAME[L]}</div>` : ''; })()}
       <div id="cPrice" class="cprice"></div>
       <div id="cVars" class="vars"></div>
       <button class="btn secondary wishbtn" id="wishBtn"></button>
