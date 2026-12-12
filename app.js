@@ -69,9 +69,9 @@ const cardFields = (r) => ({
   key: r.key, lang: r.lang, cardId: r.cardId, setId: r.setId, setName: r.setName,
   localId: r.localId, name: r.name, image: r.image || null, imageLang: r.imageLang || null, custom: r.custom || undefined,
 });
-async function setWish(rec, on, note = '', wv = null, wvLabel = null) {
+async function setWish(rec, on, note = '', wv = null, wvLabel = null, langs = null, alts = null) {
   if (on) {
-    const w = { ...cardFields(rec), note, wv: wv || undefined, wvLabel: wvLabel || undefined, addedAt: wish.get(rec.key)?.addedAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const w = { ...cardFields(rec), note, wv: wv || undefined, wvLabel: wvLabel || undefined, langs: langs || [rec.lang], alts: alts || {}, addedAt: wish.get(rec.key)?.addedAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
     wish.set(w.key, w);
     await idbPut('wish', w);
   } else if (wish.has(rec.key)) {
@@ -265,7 +265,28 @@ function cardValue(rec) {
   return known ? tot : null;
 }
 // Prezzo di una carta della wishlist (variante scelta, altrimenti quella principale)
-function wishPrice(w) { return priceOf(w.key, w.wv || 'std'); }
+// Carta della wishlist in una lingua accettata (stesso codice nella stessa "famiglia" di lingue)
+const familyOf = (l) => BASE_LANG[l] || l;
+function wishIdFor(w, L) {
+  if (L === w.lang) return w.cardId;
+  return w.alts?.[L] || (familyOf(L) === familyOf(w.lang) ? w.cardId : null);
+}
+// Prezzo più basso tra le lingue accettate (Cardmarket vende solo italiano e giapponese: le altre sono stime)
+function wishBest(w) {
+  const langs = w.langs && w.langs.length ? w.langs : [w.lang];
+  let best = null;
+  for (const L of langs) {
+    const id = wishIdFor(w, L);
+    if (!id) continue;
+    const p = priceOf(ownKey(L, id), L === w.lang ? (w.wv || 'std') : 'std');
+    if (p == null) continue;
+    const estimate = L !== 'it' && L !== 'ja';
+    const cand = { price: p, lang: L, estimate };
+    if (!best || (best.estimate && !estimate) || (best.estimate === estimate && p < best.price)) best = cand;
+  }
+  return best;
+}
+function wishPrice(w) { return wishBest(w)?.price ?? null; }
 
 const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
 const eur0 = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -380,6 +401,7 @@ function notifyPrices() { for (const f of priceJob.listeners) f(); }
 async function refreshPrices(force = false) {
   if (priceJob.running) return;
   const recs = [...owned.values(), ...wish.values()].filter((r) => !r.custom && r.cardId);
+  for (const w of wish.values()) for (const L of w.langs || []) { const id = wishIdFor(w, L); if (id && L !== w.lang) recs.push({ key: ownKey(L, id), lang: L, cardId: id }); }
   const uniq = [...new Map(recs.map((r) => [r.key, r])).values()];
   priceJob.running = true; priceJob.done = 0; priceJob.total = uniq.length; notifyPrices();
   try {
@@ -413,6 +435,168 @@ async function saveSnapshot() {
   hist = hist.filter((h) => h.date !== snap.date).concat(snap).sort((a, b) => a.date.localeCompare(b.date));
   pricesDate = snap.at;
 }
+
+
+/* ============ Stessa carta in lingue diverse e rarità ============ */
+// Il catalogo non collega le traduzioni di una carta: le riconosco da Pokémon (n° Pokédex), illustratore e PS,
+// oppure, per Allenatori ed Energie, da tipo e illustratore. Italiano e inglese hanno gli stessi codici;
+// giapponese, cinese e coreano condividono i codici giapponesi.
+const BASE_LANG = { it: 'en', ja: 'ja', 'zh-tw': 'ja', 'zh-cn': 'ja', ko: 'ja' };
+const IS_POCKET = (id) => /^(A\d|B\d|P-A|P-B)/.test(id); // Pokémon TCG Pocket: gioco digitale, escluso
+const RARITY_GROUPS = [
+  { k: 'holo', label: 'Olografica rara', r: ['Holo Rare', 'Rare Holo'] },
+  { k: 'holov', label: 'Olografica rara V', r: ['Holo Rare V'] },
+  { k: 'vmax', label: 'Olografica rara VMAX', r: ['Holo Rare VMAX'] },
+  { k: 'vstar', label: 'Olografica rara VSTAR', r: ['Holo Rare VSTAR'] },
+  { k: 'double', label: 'Rara doppia', r: ['Double rare'] },
+  { k: 'triple', label: 'Tripla rara (solo giapponese)', r: ['Triple Rare'] },
+  { k: 'illus', label: 'Rara illustrazione', r: ['Illustration rare'] },
+  { k: 'sir', label: 'Rara illustrazione speciale', r: ['Special illustration rare'] },
+  { k: 'ultra', label: 'Ultrarara', r: ['Ultra Rare'] },
+  { k: 'hyper', label: 'Rara iper (oro)', r: ['Hyper rare'] },
+  { k: 'megahyper', label: 'Mega iper rara', r: ['Mega Hyper Rare'] },
+  { k: 'megaattack', label: 'Mega attacco rara', r: ['Mega Attack Rare'] },
+  { k: 'secret', label: 'Segreta rara', r: ['Secret Rare'] },
+  { k: 'shiny', label: 'Rara cromatica', r: ['Shiny rare', 'Shiny rare V', 'Shiny rare VMAX', 'Rare Shining'] },
+  { k: 'shinyultra', label: 'Ultrarara cromatica', r: ['Shiny Ultra Rare'] },
+  { k: 'ace', label: 'Asso tattico', r: ['ACE SPEC Rare'] },
+  { k: 'radiant', label: 'Rara lucente', r: ['Radiant Rare'] },
+  { k: 'amazing', label: 'Rara sorprendente', r: ['Amazing Rare'] },
+  { k: 'chr', label: 'Character Rare (solo giapponese)', r: ['Character Rare'] },
+  { k: 'csr', label: 'Character Super Rare (solo giapponese)', r: ['Character Super Rare'] },
+  { k: 'lvx', label: 'Olografica rara LV.X', r: ['Rare Holo LV.X'] },
+  { k: 'prime', label: 'Rara PRIME', r: ['Rare PRIME'] },
+  { k: 'legend', label: 'LEGEND', r: ['LEGEND'] },
+  { k: 'classic', label: 'Classic Collection', r: ['Classic Collection'] },
+  { k: 'fat', label: 'Allenatore full art', r: ['Full Art Trainer'] },
+  { k: 'pikachu', label: 'Pikachu Rare', r: ['Pikachu Rare'] },
+  { k: 'bw', label: 'Rara Bianco e Nero', r: ['Black White Rare'] },
+  { k: 'rgb', label: 'RGB Rare', r: ['RGB Rare'] },
+  { k: 'futur', label: 'Futuristic Rare', r: ['Futuristic Rare'] },
+  // troppe carte per contarle su tutte le espansioni: solo per espansione
+  { k: 'rare', label: 'Rara', r: ['Rare'], heavy: true },
+  { k: 'uncommon', label: 'Non comune', r: ['Uncommon'], heavy: true },
+  { k: 'common', label: 'Comune', r: ['Common'], heavy: true },
+  { k: 'promo', label: 'Promo', r: ['Promo'], heavy: true },
+];
+const R2G = new Map(RARITY_GROUPS.flatMap((g) => g.r.map((r) => [r.toLowerCase(), g])));
+const groupOf = (rarity) => R2G.get(String(rarity || '').toLowerCase()) || null;
+
+// Dati essenziali di una carta (rarità, identità, prodotto Cardmarket), salvati per 30 giorni
+const metaMem = new Map();
+function cardMeta(lang, id) {
+  const bl = BASE_LANG[lang] || lang;
+  const k = bl + ':' + id;
+  if (metaMem.has(k)) return metaMem.get(k);
+  const pr = (async () => {
+    const ck = 'meta:' + k;
+    const cached = await idbGet('cache', ck).catch(() => null);
+    if (cached && Date.now() - cached.at < 30 * DAY) return cached.data;
+    let d;
+    try {
+      const r = await fetch(`${API}/${bl}/cards/${encodeURIComponent(id)}`);
+      if (r.status === 404) d = null;
+      else if (!r.ok) throw new Error('HTTP ' + r.status);
+      else d = await r.json();
+    } catch (e) { if (cached) return cached.data; throw e; }
+    const vs = d ? buildVariants(d) : [];
+    const dv = defVariant(vs);
+    const m = d && {
+      r: d.rarity || null, c: d.category || null, tt: d.trainerType || d.energyType || null,
+      dex: d.dexId || null, il: d.illustrator || null, hp: d.hp || null,
+      name: d.name || null, set: d.set?.id || null, setName: d.set?.name || null, localId: d.localId,
+      img: d.image || null, prod: dv?.product || null, rev: dv?.reverse ? 1 : 0,
+    };
+    await idbPut('cache', { url: ck, at: Date.now(), data: m });
+    return m;
+  })();
+  metaMem.set(k, pr);
+  pr.catch(() => metaMem.delete(k));
+  return pr;
+}
+const normIl = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function identity(m) {
+  if (!m || !m.il) return null; // senza illustratore non posso riconoscerla
+  const g = groupOf(m.r);
+  const who = m.dex && m.dex.length ? 'P' + [...m.dex].sort((a, b) => a - b).join('+') + '/' + (m.hp || '') : String(m.c || '').slice(0, 1) + '/' + (m.tt || '');
+  return [g ? g.k : String(m.r || '').toLowerCase(), who, normIl(m.il)].join('|');
+}
+
+// Prezzi di oggi di tutte le carte (dal ramo "prezzi"): { idProduct: [tendenza, holo] in centesimi }
+let latestP;
+function latestPrices() {
+  if (latestP === undefined) latestP = getRaw('latest.json', 0.5).then((d) => d?.p || null).catch(() => null);
+  return latestP;
+}
+const priceFromLatest = (lp, m) => {
+  if (!lp || !m?.prod || !lp[m.prod]) return null;
+  const [t, h] = lp[m.prod];
+  const c = m.rev ? (h || t) : (t || h);
+  return c ? c / 100 : null;
+};
+
+// Le tue carte, per identità: identità -> [chiavi delle carte possedute]
+async function ownedIdentities(onProgress) {
+  const out = new Map();
+  const recs = [...owned.values()].filter((r) => !r.custom && r.cardId);
+  let done = 0;
+  await pool(recs, 8, async (r) => {
+    const m = await cardMeta(r.lang, r.cardId).catch(() => null);
+    done++; onProgress && onProgress(done, recs.length);
+    const idk = identity(m);
+    if (idk) { if (!out.has(idk)) out.set(idk, []); out.get(idk).push(r.key); }
+  });
+  return out;
+}
+
+// Tutte le carte di una rarità, in italiano e giapponese, raggruppate per identità
+async function rarityConcepts(group, onProgress) {
+  const lists = [];
+  for (const bl of ['en', 'ja']) {
+    for (const r of group.r) {
+      const l = await getJSON(`/${bl}/cards?rarity=eq:${encodeURIComponent(r)}`, 7).catch(() => []);
+      for (const c of l || []) if (!IS_POCKET(c.id)) lists.push({ bl, id: c.id, name: c.name, image: c.image });
+    }
+  }
+  // nomi italiani (e quali carte esistono davvero in italiano)
+  const itList = await getJSON('/it/cards', 14).catch(() => null);
+  const itNames = itList ? new Map(itList.map((c) => [c.id, c])) : null;
+  const items = lists.filter((x) => x.bl === 'ja' || !itNames || itNames.has(x.id));
+  const [lp, mine] = await Promise.all([latestPrices(), ownedIdentities()]);
+  const concepts = new Map();
+  let done = 0;
+  await pool(items, 8, async (x) => {
+    const m = await cardMeta(x.bl, x.id).catch(() => null);
+    done++; if (onProgress && done % 10 === 0) onProgress(done, items.length);
+    const lang = x.bl === 'en' ? 'it' : 'ja';
+    const it = itNames?.get(x.id);
+    const member = {
+      lang, id: x.id, key: ownKey(lang, x.id), name: (lang === 'it' && it?.name) || x.name, image: (lang === 'it' && it?.image) || x.image || m?.img || null,
+      set: m?.set || x.id.slice(0, x.id.lastIndexOf('-')), setName: m?.setName || '', localId: m?.localId || x.id.split('-').pop(),
+      price: priceFromLatest(lp, m),
+    };
+    const idk = identity(m) || 'solo:' + member.key;
+    if (!concepts.has(idk)) concepts.set(idk, { idk, members: [] });
+    concepts.get(idk).members.push(member);
+  });
+  onProgress && onProgress(items.length, items.length);
+  return finishConcepts([...concepts.values()], mine);
+}
+function finishConcepts(list, mine) {
+  for (const c of list) {
+    c.ownedKeys = [...(mine.get(c.idk) || []), ...c.members.filter((m) => owned.has(m.key)).map((m) => m.key)];
+    c.ownedKeys = [...new Set(c.ownedKeys)];
+    const priced = c.members.filter((m) => m.price != null).sort((a, b) => a.price - b.price);
+    c.best = priced[0] || null;
+    c.show = c.members.find((m) => m.lang === 'it' && m.image) || c.members.find((m) => m.image) || c.members[0];
+  }
+  return list.sort((a, b) => (a.show.set || '').localeCompare(b.show.set || '') || numSort(a.show.localId, b.show.localId));
+}
+const summary = (cs) => {
+  const have = cs.filter((c) => c.ownedKeys.length).length;
+  const miss = cs.filter((c) => !c.ownedKeys.length);
+  return { total: cs.length, have, missValue: miss.reduce((s, c) => s + (c.best?.price || 0), 0), unpriced: miss.filter((c) => !c.best).length };
+};
 
 /* ============ Utilità UI ============ */
 const $ = (s, el = document) => el.querySelector(s);
@@ -662,7 +846,10 @@ function paintPrices(root = view) {
     const k = el.dataset.pk;
     let v = null;
     if (el.dataset.pm === 'owned') { const r = owned.get(k); v = r ? cardValue(r) : null; }
-    else if (el.dataset.pm === 'wish') { const w = wish.get(k); v = w ? wishPrice(w) : null; }
+    else if (el.dataset.pm === 'wish') {
+      const w = wish.get(k); const b = w ? wishBest(w) : null; v = b?.price ?? null;
+      if (b && (w.langs || []).length > 1) { el.innerHTML = `${b.estimate ? '≈ ' : ''}${fmtEur(b.price)} <span class="fl">${langInfo(b.lang).flag}</span>`; el.classList.remove('none'); return; }
+    }
     else v = priceOf(k, 'std');
     el.textContent = v == null ? (prices.has(k) ? 'senza prezzo' : '') : fmtEur(v);
     el.classList.toggle('none', v == null);
@@ -851,6 +1038,7 @@ function renderWishlist() {
         ${src ? `<img class="thumb" loading="lazy" src="${esc(src)}" alt="" onerror="this.style.visibility='hidden'">` : '<span class="thumb"></span>'}
         <div class="grow"><div class="t">${esc(r.name || r.localId || 'Carta')}</div>
         <div class="sub">${l.flag} ${esc(r.setName || r.setId || '')}${r.localId ? ' · n° ' + esc(r.localId) : ''}${r.wvLabel ? ' · ' + esc(r.wvLabel) : ''}</div>
+        ${(r.langs || []).length > 1 ? `<div class="sub">Va bene in: ${r.langs.map((x) => langInfo(x).flag).join(' ')}</div>` : ''}
         ${r.note ? `<div class="sub" style="color:var(--ink-2)">${esc(r.note)}</div>` : ''}</div>
         <span class="pr-r pr" data-pk="${esc(r.key)}" data-pm="wish"></span>
         ${icon('chev', 'i chev')}
@@ -873,9 +1061,11 @@ async function renderCatalog(force = false) {
       <input type="search" id="q" placeholder="Cerca espansione" value="${esc(state.catQ || '')}">
       <button class="btn secondary small" id="findCard" style="flex:none;height:46px;border-radius:14px">${icon('cards')}Per nome</button>
     </div>
+    <button class="btn secondary full" id="byRarity" style="margin-top:10px">${icon('star')}Per rarità, in tutte le lingue</button>
     <div id="out">${loading('Carico le espansioni…')}</div>`;
   view.insertBefore(langChips(state.lang, (c) => { state.lang = c; localStorage.setItem('lang', c); render(); }), view.firstChild);
   $('#findCard').onclick = () => push(renderCardSearch);
+  $('#byRarity').onclick = () => push(() => renderRarities({ all: true }));
 
   let sets;
   const lang = state.lang;
@@ -945,6 +1135,7 @@ async function renderSet(lang, setId, force = false) {
       </div>
     </div>
     ${cards.length ? '<div class="set-prices" id="setPrices"></div>' : ''}
+    ${cards.length ? `<button class="btn secondary full" id="setRarity" style="margin:-4px 0 14px">${icon('star')}Per rarità, in tutte le lingue</button>` : ''}
     <div class="langs">
       ${(() => {
         const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
@@ -956,6 +1147,7 @@ async function renderSet(lang, setId, force = false) {
     <div class="grid" id="grid"></div>
     <p class="center" style="margin-top:24px"><button class="btn ghost small" id="refreshSet">${icon('refresh')}Aggiorna questa espansione</button></p>`;
   $('#refreshSet').onclick = () => renderSet(lang, setId, true);
+  if ($('#setRarity')) $('#setRarity').onclick = () => push(() => renderRarities({ lang, setId: set.id, setName: set.name }));
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
   const shown = cards.filter((c) => {
@@ -1008,6 +1200,180 @@ async function renderSet(lang, setId, force = false) {
       openCard(rec, c, () => renderSet(lang, setId));
     };
   });
+}
+
+
+/* ============ Rarità: quante ne hai, in qualsiasi lingua ============ */
+// Cerca la stessa carta nell'altra "famiglia" di lingue (italiano <-> giapponese)
+async function findAlternatives(lang, id) {
+  const m = await cardMeta(lang, id).catch(() => null);
+  if (!m || !m.il) return { exact: [], maybe: [] };
+  const tb = (BASE_LANG[lang] || lang) === 'en' ? 'ja' : 'en';
+  const q = (m.dex && m.dex.length ? `dexId=eq:${m.dex[0]}` : `category=eq:${encodeURIComponent(m.c || '')}`) + `&illustrator=eq:${encodeURIComponent(m.il)}`;
+  const list = (await getJSON(`/${tb}/cards?${q}`, 30).catch(() => [])) || [];
+  const idk = identity(m);
+  const exact = [], maybe = [];
+  await pool(list.filter((c) => !IS_POCKET(c.id)), 6, async (c) => {
+    const cm = await cardMeta(tb, c.id).catch(() => null);
+    if (!cm) return;
+    const cand = { lang: tb === 'en' ? 'it' : 'ja', id: c.id, name: c.name, image: c.image || cm.img, setName: cm.setName, localId: cm.localId, meta: cm };
+    if (identity(cm) === idk) exact.push(cand);
+    else if ((cm.hp || null) === (m.hp || null) && cm.tt === m.tt) maybe.push(cand);
+  });
+  const ord = (a, b) => (a.meta.set || '').localeCompare(b.meta.set || '') || numSort(a.localId, b.localId);
+  return { exact: exact.sort(ord), maybe: maybe.sort(ord) };
+}
+
+const rarCacheKey = (k) => 'rar:' + k;
+const rarMem = new Map(); // rarità già contate in questa sessione
+function conceptTile(c) {
+  const sh = c.show;
+  const ownedHere = c.ownedKeys.map((k) => owned.get(k)).filter(Boolean);
+  const flags = [...new Set(ownedHere.map((r) => langInfo(r.lang).flag))].join('');
+  const src = sh.image ? img(sh.image) : '';
+  return `
+    <div class="tile${ownedHere.length ? ' owned' : ''}" data-c="${esc(c.idk)}">
+      <div class="img${src ? ' has' : ''}" data-alt="${esc(sh.name || '')}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(sh.name || '')}</div>
+      ${ownedHere.length ? `<div class="qty fl">${flags}</div>` : ''}
+      <div class="cap"><b>${esc(sh.localId || '')}</b> ${esc(sh.name || '')}</div>
+      <div class="cap sub">${esc(sh.setName || sh.set || '')}</div>
+      <div class="pr${c.best ? '' : ' none'}">${c.best ? `${fmtEur(c.best.price)} <span class="fl">${langInfo(c.best.lang).flag}</span>` : (ownedHere.length ? '' : 'senza prezzo')}</div>
+    </div>`;
+}
+
+// scope: { all: true } oppure { lang, setId, setName }
+async function renderRarities(scope) {
+  const all = !!scope.all;
+  setTitle(all ? 'Rarità' : `Rarità · ${scope.setName || scope.setId}`, true);
+  if (all) {
+    const row = (g) => {
+      const c = JSON.parse(localStorage.getItem(rarCacheKey(g.k)) || 'null');
+      return `<li class="tap${g.heavy ? ' off' : ''}" data-g="${g.k}">
+        <div class="grow"><div class="t">${esc(g.label)}</div>
+        <div class="sub">${g.heavy ? 'Troppe carte per contarle tutte: aprila da un\'espansione' : c ? `${c.have} su ${c.total} · mancano ${fmtEur(c.missValue, true)}` : 'Tocca per contarle'}</div></div>
+        ${c && !g.heavy ? `<span class="badge${c.have ? '' : ' grey'}">${c.total ? Math.round((c.have / c.total) * 100) : 0}%</span>` : ''}
+        ${g.heavy ? '' : icon('chev', 'i chev')}
+      </li>`;
+    };
+    view.innerHTML = `
+      <p class="note">${icon('info')}<span>Ogni carta conta una volta sola, in qualsiasi lingua: se ce l'hai in italiano, non ti serve in giapponese. Le stesse carte nelle due lingue sono riconosciute da Pokémon, illustratore e PS. La prima volta il conteggio di una rarità può richiedere un minuto.</span></p>
+      <ul class="list">${RARITY_GROUPS.filter((g) => !g.heavy).map(row).join('')}</ul>
+      <div class="section-h"><span class="grow">Solo per espansione</span></div>
+      <ul class="list">${RARITY_GROUPS.filter((g) => g.heavy).map(row).join('')}</ul>`;
+    view.querySelectorAll('li[data-g]').forEach((li) => {
+      const g = RARITY_GROUPS.find((x) => x.k === li.dataset.g);
+      if (!g.heavy) li.onclick = () => push(() => renderRarityGroup(g, scope));
+    });
+    return;
+  }
+  // una sola espansione: le carte del set raggruppate per rarità
+  view.innerHTML = loading('Leggo le rarità delle carte…');
+  const token = Math.random().toString(36); view.dataset.token = token;
+  const set = await getSet(scope.lang, scope.setId).catch(() => null);
+  if (!set) { view.innerHTML = emptyHTML('Espansione non raggiungibile', 'Riprova quando sei connessa.'); return; }
+  const lang = scope.lang;
+  let done = 0;
+  const cards = set.cards.filter((c) => !IS_POCKET(c.id));
+  const metas = new Map();
+  const prog = () => { if (view.dataset.token === token) view.innerHTML = loading(`Leggo le rarità delle carte… ${done}/${cards.length}`); };
+  await pool(cards, 8, async (c) => { metas.set(c.id, await cardMeta(lang, c.id).catch(() => null)); if (++done % 10 === 0) prog(); });
+  if (view.dataset.token !== token) return;
+  const [lp, mine] = await Promise.all([latestPrices(), ownedIdentities()]);
+  if (view.dataset.token !== token) return;
+  const byGroup = new Map();
+  for (const c of cards) {
+    const m = metas.get(c.id);
+    const g = groupOf(m?.r) || { k: 'altro:' + (m?.r || '?'), label: m?.r || 'Rarità non indicata' };
+    if (!byGroup.has(g.k)) byGroup.set(g.k, { g, list: [] });
+    const key = ownKey(lang, c.id);
+    byGroup.get(g.k).list.push({
+      idk: identity(m) || 'solo:' + key,
+      members: [{ lang, id: c.id, key, name: c.name, image: c.image, set: set.id, setName: set.name, localId: c.localId, price: priceFromLatest(lp, m) ?? priceOf(key, 'std') }],
+    });
+  }
+  const groups = [...byGroup.values()].map((x) => ({ ...x, list: finishConcepts(x.list, mine) }));
+  scope.groups = groups;
+  view.innerHTML = `
+    <p class="note">${icon('info')}<span>Una carta conta come tua se ce l'hai in qualsiasi lingua. Qui il valore delle mancanti usa il prezzo in ${langInfo(lang).label.toLowerCase()}; aprendo una rarità lo confronto con le altre lingue.</span></p>
+    <ul class="list">${groups.map(({ g, list }) => {
+      const sm = summary(list);
+      return `<li class="tap" data-g="${esc(g.k)}"><div class="grow"><div class="t">${esc(g.label)}</div>
+        <div class="sub">${sm.have} su ${sm.total} · mancano ${fmtEur(sm.missValue, true)}${sm.unpriced ? ` (+${sm.unpriced} senza prezzo)` : ''}</div></div>
+        <span class="badge${sm.have ? '' : ' grey'}">${sm.total ? Math.round((sm.have / sm.total) * 100) : 0}%</span>${icon('chev', 'i chev')}</li>`;
+    }).join('')}</ul>`;
+  view.querySelectorAll('li[data-g]').forEach((li) => {
+    const x = groups.find((y) => y.g.k === li.dataset.g);
+    li.onclick = () => push(() => renderRarityGroup(x.g, scope, x.list));
+  });
+}
+
+async function renderRarityGroup(g, scope, preset) {
+  setTitle(g.label, true);
+  const token = Math.random().toString(36); view.dataset.token = token;
+  let list = preset || (scope.all && rarMem.get(g.k));
+  if (!list) {
+    view.innerHTML = loading('Conto le carte…');
+    const onP = (d, t) => { if (view.dataset.token === token) view.innerHTML = loading(`Conto le carte in italiano e giapponese… ${d}/${t}`); };
+    list = await rarityConcepts(g, onP).catch(() => null);
+    if (view.dataset.token !== token) return;
+    if (!list) { view.innerHTML = emptyHTML('Catalogo non raggiungibile', 'Riprova quando sei connessa.'); return; }
+    if (scope.all) rarMem.set(g.k, list);
+  }
+  state.rarFilters = state.rarFilters || {};
+  const fk = (scope.all ? 'all' : scope.setId) + ':' + g.k;
+  const filt = state.rarFilters[fk] || 'mancanti';
+  const draw = () => {
+    const sm = summary(list);
+    if (scope.all) localStorage.setItem(rarCacheKey(g.k), JSON.stringify({ ...sm, at: Date.now() }));
+    const shown = list.filter((c) => filt === 'tutte' || (filt === 'possedute' ? c.ownedKeys.length : !c.ownedKeys.length));
+    const pct = sm.total ? Math.round((sm.have / sm.total) * 100) : 0;
+    view.innerHTML = `
+      <div class="hero">
+        <div class="ring"><svg viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="27"/><circle class="fgc" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="${(169.6 * (1 - pct / 100)).toFixed(1)}"/></svg><span>${pct}%</span></div>
+        <div class="grow"><div class="big">${sm.have}<small> / ${sm.total}</small></div>
+        <div class="meta">${scope.all ? 'Tutte le espansioni' : esc(scope.setName || scope.setId)} · in qualsiasi lingua</div></div>
+      </div>
+      <div class="set-prices"><div><span>Mancano</span><b>${sm.total - sm.have}</b></div><div><span>Per completare</span><b>${fmtEur(sm.missValue, true)}</b></div>
+        <div class="sp-load" id="altLoad">Prezzo più basso tra le lingue, con la bandiera della lingua${sm.unpriced ? ` · ${sm.unpriced} senza prezzo` : ''}</div></div>
+      <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}</div>
+      <div class="grid" id="grid">${shown.map(conceptTile).join('')}</div>
+      ${!shown.length ? emptyHTML(filt === 'mancanti' ? 'Le hai tutte!' : 'Nessuna carta', '') : ''}`;
+    view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.rarFilters[fk] = b.dataset.f; renderRarityGroup(g, scope, list); }; });
+    view.querySelectorAll('.tile[data-c]').forEach((t) => {
+      t.onclick = () => {
+        const c = list.find((x) => x.idk === t.dataset.c);
+        const ok = c.ownedKeys.map((k) => owned.get(k)).find(Boolean);
+        const m = c.best || c.show;
+        const rec = ok || wishRec(m.key) || { key: m.key, lang: m.lang, cardId: m.id, setId: m.set, setName: m.setName, localId: m.localId, name: m.name, image: m.image || null, imageLang: m.lang, qty: 0, note: '' };
+        openCard(rec, rec, async () => { finishConcepts(list, await ownedIdentities()); renderRarityGroup(g, scope, list); });
+      };
+    });
+  };
+  draw();
+  // in una singola espansione cerco le stesse carte nell'altra lingua, per il prezzo più basso
+  if (!scope.all && !list.altDone) {
+    const miss = list.filter((c) => !c.ownedKeys.length);
+    const lp = await latestPrices();
+    let done = 0;
+    await pool(miss, 4, async (c) => {
+      if (view.dataset.token !== token) return;
+      const m0 = c.members[0];
+      const alt = await findAlternatives(m0.lang, m0.id).catch(() => ({ exact: [] }));
+      for (const a of alt.exact) {
+        const key = ownKey(a.lang, a.id);
+        if (!c.members.some((x) => x.key === key)) c.members.push({ lang: a.lang, id: a.id, key, name: a.name, image: a.image, set: a.meta.set, setName: a.setName, localId: a.localId, price: priceFromLatest(lp, a.meta) });
+        if (owned.has(key)) c.ownedKeys.push(key);
+      }
+      const priced = c.members.filter((x) => x.price != null).sort((a, b) => a.price - b.price);
+      c.best = priced[0] || null;
+      done++;
+      const el = $('#altLoad');
+      if (el && view.dataset.token === token) el.innerHTML = `<span class="spin sm"></span>Confronto i prezzi con l'altra lingua ${done}/${miss.length}`;
+    });
+    if (view.dataset.token !== token) return;
+    list.altDone = true;
+    draw();
+  }
 }
 
 async function renderCardSearch() {
@@ -1082,6 +1448,9 @@ function openCard(rec, card, after) {
       <button class="btn secondary wishbtn" id="wishBtn"></button>
       <div id="wishBox"${wished ? '' : ' hidden'}>
         <div id="wishVarBox"></div>
+        <label>Lingue che vanno bene</label>
+        <div class="langs wl" id="wishLangs"></div>
+        <div id="wishAlts" class="walts"></div>
         <label>Nota per la wishlist</label>
         <input type="text" id="wishNote" placeholder="Dove cercarla, condizione…" value="${esc(w0?.note || '')}" autocomplete="off">
       </div>
@@ -1163,16 +1532,89 @@ function openCard(rec, card, after) {
     serverSeries(v.product, v.reverse).then((sr) => { if (dlg.open && chartVid === vid || (dlg.open && !chartVid)) paint(mergeSeries(sr, localPts)); }).catch(() => {});
   };
 
-  /* ---- wishlist ---- */
+  /* ---- wishlist: lingue accettate e la stessa carta in ognuna ---- */
+  let wLangs = [...(w0?.langs || [rec.lang])];
+  const wAlts = { ...(w0?.alts || {}) };
+  let altCands = null; // null = da cercare; { it: [...], ja: [...] }
+  let altLoading = false;
+  const candsFor = (L) => {
+    if (!altCands) return [];
+    const fam = familyOf(L) === 'en' ? 'it' : 'ja';
+    return altCands[fam] || [];
+  };
+  const resolvedId = (L) => {
+    if (familyOf(L) === familyOf(rec.lang)) return rec.cardId;
+    if (wAlts[L]) return wAlts[L];
+    const fam = familyOf(L) === 'en' ? 'it' : 'ja';
+    if (fam === 'ja' && wAlts.ja) return wAlts.ja; // cinese e coreano usano i codici giapponesi
+    return candsFor(L)[0]?.id || null;
+  };
+  const drawWishLangs = () => {
+    const box = $('#wishLangs', dlg);
+    if (!box) return;
+    box.innerHTML = LANGS.map((x) => `<button class="chip${wLangs.includes(x.code) ? ' active' : ''}" data-wl="${x.code}"><span class="flag">${x.flag}</span>${esc(x.label)}</button>`).join('');
+    box.querySelectorAll('[data-wl]').forEach((b) => {
+      b.onclick = () => {
+        const c = b.dataset.wl;
+        wLangs = wLangs.includes(c) ? wLangs.filter((x) => x !== c) : [...wLangs, c];
+        if (!wLangs.length) wLangs = [rec.lang];
+        drawWishLangs(); drawAlts();
+      };
+    });
+  };
+  const drawAlts = () => {
+    const box = $('#wishAlts', dlg);
+    if (!box || rec.custom) { if (box) box.innerHTML = ''; return; }
+    const needOther = wLangs.some((L) => familyOf(L) !== familyOf(rec.lang));
+    if (needOther && !altCands && !altLoading) {
+      altLoading = true;
+      findAlternatives(rec.lang, rec.cardId).then((a) => {
+        const all = [...a.exact, ...a.maybe.map((x) => ({ ...x, maybe: true }))];
+        altCands = { it: all.filter((x) => x.lang === 'it'), ja: all.filter((x) => x.lang === 'ja') };
+      }).catch(() => { altCands = { it: [], ja: [] }; }).finally(() => { altLoading = false; if (dlg.open) drawAlts(); });
+    }
+    box.innerHTML = wLangs.map((L) => {
+      const li = langInfo(L);
+      const same = familyOf(L) === familyOf(rec.lang);
+      if (!same && !altCands) return `<div class="walt"><span class="flag">${li.flag}</span><div class="grow"><b>${esc(li.label)}</b><small><span class="spin sm"></span> cerco la stessa carta…</small></div></div>`;
+      const id = resolvedId(L);
+      const cands = same ? [] : candsFor(L);
+      if (!id) return `<div class="walt"><span class="flag">${li.flag}</span><div class="grow"><b>${esc(li.label)}</b><small>Non trovata nel catalogo</small></div></div>`;
+      const c = cands.find((x) => x.id === id);
+      const where = same ? `${esc(rec.setName || rec.setId || '')} · n° ${esc(rec.localId || '')}` : c ? `${esc(c.setName || '')} · n° ${esc(c.localId || '')}${c.maybe ? ' · da verificare' : ''}` : esc(id);
+      return `<div class="walt" data-alt="${L}"><span class="flag">${li.flag}</span>
+        <div class="grow"><b>${esc(li.label)}</b><small>${where}</small>
+        ${cands.length > 1 ? `<select data-pick="${L}">${cands.map((x) => `<option value="${esc(x.id)}"${x.id === id ? ' selected' : ''}>${esc(x.setName || x.id)} · n° ${esc(x.localId || '')}${x.maybe ? ' (da verificare)' : ''}</option>`).join('')}</select>` : ''}</div>
+        <span class="wp" data-wp="${L}"><span class="spin sm"></span></span></div>`;
+    }).join('');
+    box.querySelectorAll('[data-pick]').forEach((sel) => {
+      sel.onchange = () => { const L = sel.dataset.pick; wAlts[L] = sel.value; if (familyOf(L) === 'ja') for (const x of ['ja', 'zh-tw', 'zh-cn', 'ko']) if (x !== rec.lang && familyOf(rec.lang) !== 'ja') wAlts[x] = sel.value; drawAlts(); };
+    });
+    // prezzo di ogni lingua (per le altre lingue la variante con lo stesso nome, se c'è)
+    const label = variants && wv ? variants.find((v) => v.id === wv)?.label : null;
+    for (const L of wLangs) {
+      const id = resolvedId(L);
+      if (!id) continue;
+      cardInfo(L, id).then((inf) => {
+        const el = box.querySelector(`[data-wp="${L}"]`);
+        if (!el) return;
+        if (!inf || !inf.variants.length) { el.textContent = '—'; return; }
+        const v = (label && inf.variants.find((x) => x.label === label)) || defVariant(inf.variants);
+        el.innerHTML = v.price != null ? `${inf.estimate ? '≈ ' : ''}${fmtEur(v.price)}${inf.estimate ? '<small>stima</small>' : ''}` : '—';
+      }).catch(() => {});
+    }
+  };
+
   const wishBtn = $('#wishBtn', dlg);
   const drawWish = () => {
     wishBtn.innerHTML = wished ? `${icon('star-fill')}Nella wishlist` : `${icon('star')}Aggiungi alla wishlist`;
     wishBtn.classList.toggle('on', wished);
     $('#wishBox', dlg).hidden = !wished;
+    if (wished) { drawWishLangs(); drawAlts(); }
     const vb = $('#wishVarBox', dlg);
     if (variants && variants.length > 1) {
       vb.innerHTML = `<label>Variante che cerchi</label><select id="wishVar">${variants.map((v) => `<option value="${esc(v.id)}"${(wv || defVariant(variants).id) === v.id ? ' selected' : ''}>${esc(v.label)}${v.price != null ? ' · ' + fmtEur(v.price) : ''}</option>`).join('')}</select>`;
-      $('#wishVar', dlg).onchange = (e) => { wv = e.target.value; };
+      $('#wishVar', dlg).onchange = (e) => { wv = e.target.value; drawAlts(); };
     } else vb.innerHTML = '';
   };
   wishBtn.onclick = () => {
@@ -1217,10 +1659,20 @@ function openCard(rec, card, after) {
     if (variants && variants.length && info) rememberPrices(rec.key, info);
     await saveOwned(out);
     const wvSel = variants && variants.length > 1 ? (wv || defVariant(variants).id) : null;
-    await setWish(rec, wished, $('#wishNote', dlg).value.trim(), wvSel, wvSel ? variants.find((v) => v.id === wvSel)?.label : null);
+    const altsOut = {};
+    for (const L of wLangs) { const id = resolvedId(L); if (id && L !== rec.lang) altsOut[L] = id; }
+    await setWish(rec, wished, $('#wishNote', dlg).value.trim(), wvSel, wvSel ? variants.find((v) => v.id === wvSel)?.label : null, wLangs, altsOut);
+    // presa in una delle lingue accettate di un'altra carta della wishlist: la tolgo
+    let gotOther = 0;
+    if (qty > 0 && !wasOwned) {
+      for (const w of [...wish.values()]) {
+        if (w.key === rec.key) continue;
+        if ((w.langs || []).some((L) => wishIdFor(w, L) && ownKey(L, wishIdFor(w, L)) === rec.key)) { await setWish(w, false); gotOther++; }
+      }
+    }
     dlg.close();
     let msg = qty ? `Salvata (${qty})` : wasOwned ? 'Tolta dalla collezione' : '';
-    if (gotIt) msg += ' · tolta dalla wishlist 🎉';
+    if (gotIt || gotOther) msg += ' · tolta dalla wishlist 🎉';
     else if (wished && !wasWished) msg = msg ? msg + ' · aggiunta alla wishlist' : 'Aggiunta alla wishlist';
     else if (!wished && wasWished) msg = msg ? msg + ' · tolta dalla wishlist' : 'Tolta dalla wishlist';
     toast(msg || 'Nessuna copia: non salvata');

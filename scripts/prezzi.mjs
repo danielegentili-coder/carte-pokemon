@@ -5,6 +5,7 @@
 //   h/<anno>/<gruppo>.json    { s: primo giorno dell'anno presente (0 = 1 gennaio), t: {idProduct: [centesimi…]}, h: {…} }
 //     t = prezzo di tendenza, h = tendenza "holo" (usata per le reverse); 0 = prezzo mancante quel giorno.
 //     gruppo = floor(idProduct / SHARD): le carte di una stessa espansione hanno numeri vicini.
+//   latest.json               { date, p: {idProduct: [tendenza, tendenza holo] in centesimi} } = i prezzi di oggi in un solo file
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -50,10 +51,12 @@ const put = (arrs, id, pos, v) => {
 };
 
 let n = 0;
+const latest = {};
 for (const p of guide.priceGuides || []) {
   if (p.idCategory !== SINGLES || !p.idProduct) continue;
   const t = cents(p.trend), h = cents(p['trend-holo']);
   if (!t && !h) continue;
+  latest[p.idProduct] = h ? [t, h] : [t];
   const sh = load(Math.floor(p.idProduct / SHARD));
   if (dayIdx < sh.s) continue; // giorno più vecchio dell'inizio del file: lo ignoro
   const pos = dayIdx - sh.s;
@@ -68,6 +71,7 @@ for (const [g, data] of shards) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, JSON.stringify(data));
 }
+fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify({ date, p: latest }));
 const metaFile = path.join(dir, 'meta.json');
 const meta = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, 'utf8')) : {};
 meta.first = meta.first && meta.first < date ? meta.first : date;

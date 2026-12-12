@@ -410,6 +410,21 @@ details.more summary::-webkit-details-marker { display: none; }
 .mini button svg { width: 15px; height: 15px; }
 .mini b { min-width: 22px; text-align: center; font-size: 17px; font-variant-numeric: tabular-nums; }
 
+.langs.wl { margin: 0 -20px 4px; padding: 2px 20px 4px; }
+.walts { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; }
+.walt { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.walt .flag { font-size: 20px; }
+.walt .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.walt b { font-size: 14px; }
+.walt small { font-size: 12px; color: var(--muted); }
+.walt select { margin-top: 6px; padding: 6px 30px 6px 10px; font-size: 13px; border-radius: 10px; }
+.wp { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.wp small { display: block; font-size: 10.5px; color: var(--muted); font-weight: 500; }
+.tile .qty.fl { background: var(--surface); color: var(--ink); font-size: 13px; padding: 0 4px; border-color: var(--ok); }
+.tile .cap.sub { padding-top: 0; font-size: 11px; color: var(--muted); }
+.tile .pr .fl, .pr-r .fl { font-size: 12px; }
+.list li.off { opacity: .6; }
+
 /* ============ Toast ============ */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);

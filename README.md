@@ -8,6 +8,8 @@ Web app offline per catalogare le carte Pokémon TCG (italiano, giapponese, cine
 - Varianti (normale, reverse, Poké Ball, Master Ball, holo, 1ª edizione…) con le copie di ciascuna, lette dalla scheda della carta su TCGdex.
 - Prezzi: tendenza di Cardmarket (in euro) per ogni variante, costo per completare un'espansione e per la wishlist, valore della collezione. Per l'italiano il prezzo è quello di tutte le lingue; per cinese e coreano è una stima dalla versione giapponese.
 - Storico: ogni giorno GitHub Actions (`.github/workflows/prezzi.yml`, script `scripts/prezzi.mjs`) scarica il listino pubblico di Cardmarket e salva il prezzo di tutte le carte Pokémon singole nel ramo `prezzi`. L'app lo legge per i grafici di ogni carta e della collezione; nei giorni non coperti usa quello che ha salvato sul telefono.
+- Rarità in tutte le lingue (Catalogo → "Per rarità", oppure dentro un'espansione): ogni carta conta una volta sola in qualsiasi lingua. La stessa carta in italiano e giapponese è riconosciuta da Pokémon, illustratore e PS (o tipo e illustratore per Allenatori ed Energie). Il valore delle mancanti usa il prezzo più basso tra le lingue, con la bandiera.
+- Wishlist con le lingue accettate: per ognuna l'app trova la stessa carta e ne mostra il prezzo; prenderla in una qualsiasi di quelle lingue la toglie dalla wishlist.
 - Backup ed import in un file JSON dalla scheda "Backup".
 
 ## Installazione su iPhone
