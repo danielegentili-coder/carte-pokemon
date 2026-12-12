@@ -23,11 +23,12 @@ let dbp;
 function db() {
   if (!dbp) {
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('carte', 1);
+      const r = indexedDB.open('carte', 2);
       r.onupgradeneeded = () => {
         const d = r.result;
-        d.createObjectStore('owned', { keyPath: 'key' });
-        d.createObjectStore('cache', { keyPath: 'url' });
+        if (!d.objectStoreNames.contains('owned')) d.createObjectStore('owned', { keyPath: 'key' });
+        if (!d.objectStoreNames.contains('cache')) d.createObjectStore('cache', { keyPath: 'url' });
+        if (!d.objectStoreNames.contains('wish')) d.createObjectStore('wish', { keyPath: 'key' });
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -56,8 +57,25 @@ const idbClear = (store) => tx(store, 'readwrite', (s) => { s.clear(); });
 
 /* ============ Collezione in memoria ============ */
 let owned = new Map(); // key -> record
+let wish = new Map(); // key -> record della wishlist
 async function loadOwned() {
   owned = new Map((await idbAll('owned')).map((r) => [r.key, r]));
+  wish = new Map((await idbAll('wish')).map((r) => [r.key, r]));
+}
+// Campi della carta che servono anche alla wishlist
+const cardFields = (r) => ({
+  key: r.key, lang: r.lang, cardId: r.cardId, setId: r.setId, setName: r.setName,
+  localId: r.localId, name: r.name, image: r.image || null, imageLang: r.imageLang || null, custom: r.custom || undefined,
+});
+async function setWish(rec, on, note = '') {
+  if (on) {
+    const w = { ...cardFields(rec), note, addedAt: wish.get(rec.key)?.addedAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
+    wish.set(w.key, w);
+    await idbPut('wish', w);
+  } else if (wish.has(rec.key)) {
+    wish.delete(rec.key);
+    await idbDel('wish', rec.key);
+  }
 }
 const ownKey = (lang, cardId) => `${lang}:${cardId}`;
 async function saveOwned(rec) {
@@ -96,10 +114,17 @@ async function getSets(lang, force) {
 async function getSet(lang, setId, force = false) {
   const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 7, force);
   const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
+  // TCGdex spesso non indica l'immagine delle carte giapponesi anche quando il file esiste:
+  // provo l'indirizzo standard (se non esiste, la casella mostra il nome della carta)
+  if (lang === 'ja' && set.serie?.id) {
+    for (const c of cards) {
+      if (!c.image && c.localId) { c.image = guessImage('ja', set.serie.id, set.id, c.localId); c.imageLang = 'ja'; c.guessed = true; }
+    }
+  }
   const fb = FALLBACK[lang];
   if (fb && cards.some((c) => !c.image || !c.name)) {
     try {
-      const other = await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 7, force);
+      const other = fb === 'ja' ? await getSet('ja', setId, force) : await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 7, force);
       const byNum = new Map((other.cards || []).map((c) => [c.localId, c]));
       for (const c of cards) {
         const j = byNum.get(c.localId);
@@ -113,6 +138,16 @@ async function getSet(lang, setId, force = false) {
 }
 
 const img = (base, q = 'low') => (base ? `${base}/${q}.webp` : '');
+const guessImage = (lang, serieId, setId, localId) => `https://assets.tcgdex.net/${lang}/${encodeURIComponent(serieId)}/${encodeURIComponent(setId)}/${encodeURIComponent(localId)}`;
+
+// Immagine che non si carica: al suo posto metto il nome della carta
+document.addEventListener('error', (e) => {
+  const im = e.target;
+  if (!(im instanceof HTMLImageElement)) return;
+  const box = im.closest('.tile .img');
+  if (box) { box.classList.remove('has'); box.textContent = box.dataset.alt || ''; return; }
+  if (im.classList.contains('big')) im.remove();
+}, true);
 
 /* ============ Utilità UI ============ */
 const $ = (s, el = document) => el.querySelector(s);
@@ -152,7 +187,7 @@ document.querySelectorAll('.tabs button').forEach((b) => {
 function render() {
   const top = state.stack[state.stack.length - 1];
   if (top) return top();
-  ({ collezione: renderCollection, catalogo: renderCatalog, aggiungi: renderManual, backup: renderBackup })[state.tab]();
+  ({ collezione: renderCollection, wishlist: renderWishlist, catalogo: renderCatalog, aggiungi: renderManual, backup: renderBackup })[state.tab]();
 }
 function push(fn) { state.stack.push(fn); fn(); window.scrollTo(0, 0); }
 
@@ -170,13 +205,15 @@ function langChips(current, onPick, withAll) {
   return wrap;
 }
 
-function tileHTML(c, rec) {
+function tileHTML(c, rec, wished) {
   const q = rec ? rec.qty : 0;
   const src = rec && rec.photo ? rec.photo : img(c.image);
+  const alt = c.name || c.localId || '';
   return `
     <div class="tile${q ? ' owned' : ''}" data-id="${esc(c.id)}">
-      <div class="img${src ? ' has' : ''}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(c.name || c.localId)}</div>
+      <div class="img${src ? ' has' : ''}" data-alt="${esc(alt)}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(alt)}</div>
       ${q ? `<div class="qty">${q}</div>` : ''}
+      ${wished && !q ? '<div class="wish">⭐</div>' : ''}
       ${c.imageLang && c.imageLang !== c.lang && FB_LABEL[c.imageLang] && !(rec && rec.photo) ? `<div class="fb">${FB_LABEL[c.imageLang]}</div>` : ''}
       <div class="cap">${esc(c.localId ? c.localId + ' · ' : '')}${esc(c.name || '')}</div>
     </div>`;
@@ -227,6 +264,50 @@ function renderCollection() {
     });
   };
   $('#q').oninput = (e) => { state.colQ = e.target.value; draw(); };
+  draw();
+}
+
+/* ============ Wishlist ============ */
+// Record della wishlist pronto per la scheda della carta (0 copie)
+const wishRec = (key) => { const w = wish.get(key); return w ? { ...cardFields(w), qty: 0, note: '' } : null; };
+
+function renderWishlist() {
+  setTitle('Wishlist', false);
+  const all = [...wish.values()];
+  const list = all.filter((r) => state.colLang === 'all' || r.lang === state.colLang);
+  view.innerHTML = `
+    <div class="stats">
+      <div class="stat"><b>${list.length}</b><span>carte desiderate</span></div>
+      <div class="stat"><b>${new Set(list.map((r) => r.lang + '|' + (r.setId || r.setName))).size}</b><span>espansioni</span></div>
+    </div>
+    <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.wishQ || '')}">
+    <div id="out"></div>`;
+  view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
+  const out = $('#out');
+  const draw = () => {
+    const q = (state.wishQ || '').trim().toLowerCase();
+    if (!all.length) {
+      out.innerHTML = `<div class="empty">La wishlist è vuota.<br>Apri una carta dal <b>Catalogo</b> e tocca <b>⭐ Aggiungi alla wishlist</b>.</div>`;
+      return;
+    }
+    const items = list.filter((r) => !q || [r.name, r.localId, r.setName, r.setId, r.note].some((v) => String(v || '').toLowerCase().includes(q)))
+      .sort((a, b) => (a.lang + (a.setName || '')).localeCompare(b.lang + (b.setName || '')) || numSort(a.localId, b.localId));
+    if (!items.length) { out.innerHTML = '<div class="empty">Nessuna carta trovata.</div>'; return; }
+    out.innerHTML = `<ul class="list">${items.map((r) => {
+      const l = langInfo(r.lang);
+      const src = img(r.image);
+      return `<li class="tap" data-id="${esc(r.key)}">
+        ${src ? `<img class="thumb" loading="lazy" src="${esc(src)}" alt="" onerror="this.style.visibility='hidden'">` : '<span class="thumb"></span>'}
+        <div class="grow"><div>${esc(r.name || r.localId || 'Carta')}</div>
+        <div class="sub">${l.flag} ${esc(r.setName || r.setId || '')}${r.localId ? ' · n° ' + esc(r.localId) : ''}</div>
+        ${r.note ? `<div class="sub">📝 ${esc(r.note)}</div>` : ''}</div>
+      </li>`;
+    }).join('')}</ul>`;
+    out.querySelectorAll('li').forEach((li) => {
+      li.onclick = () => { const r = owned.get(li.dataset.id) || wishRec(li.dataset.id); openCard(r, r, () => render()); };
+    });
+  };
+  $('#q').oninput = (e) => { state.wishQ = e.target.value; draw(); };
   draw();
 }
 
@@ -306,7 +387,7 @@ async function renderSet(lang, setId, force = false) {
       <div class="progress"><div style="width:${pct}%"></div></div>
     </div>
     <div class="langs">
-      ${['tutte', 'possedute', 'mancanti'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}
+      ${['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}
     </div>
     ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="muted">Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</p>` : ''}
     ${!cards.length ? '<div class="empty">Il catalogo non ha ancora le carte di questa espansione. Puoi aggiungerle dalla scheda <b>A mano</b>.</div>' : ''}
@@ -316,15 +397,17 @@ async function renderSet(lang, setId, force = false) {
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
   const shown = cards.filter((c) => {
-    const o = owned.has(ownKey(lang, c.id));
+    const k = ownKey(lang, c.id);
+    const o = owned.has(k);
+    if (filt === 'wishlist') return wish.has(k);
     return filt === 'tutte' || (filt === 'possedute' ? o : !o);
   });
   const grid = $('#grid');
-  grid.innerHTML = shown.map((c) => tileHTML(c, owned.get(ownKey(lang, c.id)))).join('');
+  grid.innerHTML = shown.map((c) => tileHTML(c, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)))).join('');
   grid.querySelectorAll('.tile').forEach((t) => {
     t.onclick = () => {
       const c = cards.find((x) => x.id === t.dataset.id);
-      const rec = owned.get(ownKey(lang, c.id)) || {
+      const rec = owned.get(ownKey(lang, c.id)) || wishRec(ownKey(lang, c.id)) || {
         key: ownKey(lang, c.id), lang, cardId: c.id, setId: set.id, setName: set.name,
         localId: c.localId, name: c.name, image: c.image || null, imageLang: c.imageLang, qty: 0, note: '',
       };
@@ -356,17 +439,18 @@ async function renderCardSearch() {
     if (q.length < 2) { out.innerHTML = ''; return; }
     const res = cards.filter((c) => (c.name || '').toLowerCase().includes(q)).slice(0, 120);
     if (!res.length) { out.innerHTML = '<div class="empty">Nessuna carta trovata.</div>'; return; }
-    out.innerHTML = `<div class="grid">${res.map((c) => tileHTML({ ...c, lang, imageLang: c.image ? lang : null }, owned.get(ownKey(lang, c.id)))).join('')}</div>`;
+    out.innerHTML = `<div class="grid">${res.map((c) => tileHTML({ ...c, lang, imageLang: c.image ? lang : null }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)))).join('')}</div>`;
     out.querySelectorAll('.tile').forEach((t) => {
       t.onclick = async () => {
         const c = res.find((x) => x.id === t.dataset.id);
-        let rec = owned.get(ownKey(lang, c.id));
+        let rec = owned.get(ownKey(lang, c.id)) || wishRec(ownKey(lang, c.id));
         if (!rec) {
           const setIdGuess = c.id.includes('-') ? c.id.slice(0, c.id.lastIndexOf('-')) : '';
           rec = { key: ownKey(lang, c.id), lang, cardId: c.id, setId: setIdGuess, setName: setIdGuess, localId: c.localId, name: c.name, image: c.image || null, imageLang: c.image ? lang : null, qty: 0, note: '' };
           try {
             const full = await getJSON(`/${lang}/cards/${encodeURIComponent(c.id)}`, 30);
             if (full.set) { rec.setId = full.set.id; rec.setName = full.set.name || full.set.id; }
+            if (!rec.image && lang === 'ja' && full.set?.serie?.id && full.localId) { rec.image = guessImage('ja', full.set.serie.id, full.set.id, full.localId); rec.imageLang = 'ja'; }
           } catch { /* offline: tengo il codice dedotto */ }
         }
         openCard(rec, c, draw);
@@ -380,6 +464,7 @@ async function renderCardSearch() {
 function openCard(rec, card, after) {
   const dlg = $('#cardDialog');
   let qty = rec.qty || 0;
+  let wished = wish.has(rec.key);
   const src = rec.photo || img(rec.image || card?.image, 'high');
   const l = langInfo(rec.lang);
   dlg.innerHTML = `
@@ -389,6 +474,9 @@ function openCard(rec, card, after) {
       <div class="muted">${l.flag} ${l.label} · ${esc(rec.setName || rec.setId || '')} · n° ${esc(rec.localId || '?')}${rec.custom ? ' · aggiunta a mano' : ''}</div>
       ${rec.imageLang && rec.imageLang !== rec.lang && FB_NAME[rec.imageLang] && !rec.photo ? `<div class="muted">Immagine della versione ${FB_NAME[rec.imageLang]}</div>` : ''}
       <div class="stepper"><button id="minus">−</button><b id="qn">${qty}</b><button id="plus">+</button></div>
+      <button class="btn secondary small full wishbtn" id="wishBtn"></button>
+      <div id="wishNoteBox"${wished ? '' : ' hidden'}><label>Nota per la wishlist (prezzo, dove cercarla…)</label>
+      <input type="text" id="wishNote" value="${esc(wish.get(rec.key)?.note || '')}" autocomplete="off"></div>
       <label>Note (condizione, variante, reverse…)</label>
       <textarea id="note" rows="2">${esc(rec.note || '')}</textarea>
       <label>${rec.photo ? 'Cambia la tua foto' : 'Aggiungi una tua foto (se l\'immagine manca o è diversa)'}</label>
@@ -399,6 +487,18 @@ function openCard(rec, card, after) {
         <button class="btn" id="save">Salva</button>
       </div>
     </div>`;
+  const wishBtn = $('#wishBtn', dlg);
+  const drawWish = () => {
+    wishBtn.textContent = wished ? '⭐ Nella wishlist · tocca per togliere' : '☆ Aggiungi alla wishlist';
+    wishBtn.classList.toggle('on', wished);
+    $('#wishNoteBox', dlg).hidden = !wished;
+  };
+  wishBtn.onclick = () => {
+    wished = !wished;
+    if (wished && !rec.qty) { qty = 0; $('#qn', dlg).textContent = qty; } // la voglio = non ce l'ho ancora
+    drawWish();
+  };
+  drawWish();
   $('#minus', dlg).onclick = () => { qty = Math.max(0, qty - 1); $('#qn', dlg).textContent = qty; };
   $('#plus', dlg).onclick = () => { qty += 1; $('#qn', dlg).textContent = qty; };
   $('#cancel', dlg).onclick = () => dlg.close();
@@ -408,12 +508,21 @@ function openCard(rec, card, after) {
     let photo = rec.photo || null;
     if ($('#rmPhoto', dlg)?.checked) photo = null;
     if (f) photo = await shrinkPhoto(f);
+    const wasWished = wish.has(rec.key);
+    // appena arriva la prima copia di una carta desiderata la tolgo dalla wishlist
+    const gotIt = wasWished && wished && !wasOwned && qty > 0;
+    if (gotIt) wished = false;
     await saveOwned({ ...rec, qty, note: $('#note', dlg).value.trim(), photo });
+    await setWish(rec, wished, $('#wishNote', dlg).value.trim());
     dlg.close();
-    toast(qty ? `Salvata (${qty})` : wasOwned ? 'Tolta dalla collezione' : 'Nessuna copia: non salvata');
+    let msg = qty ? `Salvata (${qty})` : wasOwned ? 'Tolta dalla collezione' : '';
+    if (gotIt) msg += ' · tolta dalla wishlist 🎉';
+    else if (wished && !wasWished) msg = msg ? msg + ' · aggiunta alla wishlist' : 'Aggiunta alla wishlist ⭐';
+    else if (!wished && wasWished) msg = msg ? msg + ' · tolta dalla wishlist' : 'Tolta dalla wishlist';
+    toast(msg || 'Nessuna copia: non salvata');
     after && after();
   };
-  if (rec.qty === 0 && !rec.custom) { qty = 1; $('#qn', dlg).textContent = qty; } // tocco = "ce l'ho"
+  if (rec.qty === 0 && !rec.custom && !wished) { qty = 1; $('#qn', dlg).textContent = qty; } // tocco = "ce l'ho"
   dlg.showModal();
 }
 
@@ -487,7 +596,7 @@ function renderBackup() {
   view.innerHTML = `
     <div class="box">
       <h2>Esporta</h2>
-      <p class="muted">Salva tutta la collezione (${owned.size} carte) in un file. Conservalo in File, iCloud Drive o mandalo via messaggio.</p>
+      <p class="muted">Salva tutta la collezione (${owned.size} carte) e la wishlist (${wish.size}) in un file. Conservalo in File, iCloud Drive o mandalo via messaggio.</p>
       <p class="muted">${last ? `Ultimo backup: ${new Date(last).toLocaleDateString('it-IT')}${days >= 30 ? ' <b style="color:var(--red)">· è passato più di un mese!</b>' : ''}` : '<b style="color:var(--red)">Non hai ancora fatto nessun backup.</b>'}</p>
       <button class="btn full" id="exp">Esporta backup</button>
     </div>
@@ -534,6 +643,7 @@ async function exportBackup() {
     version: 1,
     exportedAt: new Date().toISOString(),
     cards: [...owned.values()],
+    wishlist: [...wish.values()],
   };
   const name = `carte-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
@@ -563,8 +673,9 @@ async function importBackup(replace) {
   try { data = JSON.parse(await f.text()); } catch { toast('Il file non è un backup valido'); return; }
   if (data.format !== BACKUP_FORMAT || !Array.isArray(data.cards)) { toast('Il file non è un backup di questa app'); return; }
   const cards = data.cards.filter((r) => r && r.key && r.lang && typeof r.qty === 'number');
-  if (replace && !confirm(`Sostituire la collezione attuale (${owned.size} carte) con quella del file (${cards.length} carte)?`)) return;
-  if (replace) { await idbClear('owned'); owned.clear(); }
+  if (replace && !confirm(`Sostituire la collezione attuale (${owned.size} carte, ${wish.size} in wishlist) con quella del file (${cards.length} carte, ${(data.wishlist || []).length} in wishlist)?`)) return;
+  const wl = Array.isArray(data.wishlist) ? data.wishlist.filter((r) => r && r.key && r.lang) : [];
+  if (replace) { await idbClear('owned'); owned.clear(); await idbClear('wish'); wish.clear(); }
   let n = 0;
   for (const r of cards) {
     const cur = owned.get(r.key);
@@ -573,7 +684,15 @@ async function importBackup(replace) {
     await idbPut('owned', r);
     n++;
   }
-  toast(`Importate ${n} carte`);
+  let w = 0;
+  for (const r of wl) {
+    const cur = wish.get(r.key);
+    if (!replace && cur && cur.updatedAt && r.updatedAt && cur.updatedAt > r.updatedAt) continue;
+    wish.set(r.key, r);
+    await idbPut('wish', r);
+    w++;
+  }
+  toast(`Importate ${n} carte${w ? ` e ${w} della wishlist` : ''}`);
   renderBackup();
 }
 
