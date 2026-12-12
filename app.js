@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 31; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 32; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -2040,17 +2040,75 @@ async function renderRarityGroup(g, scope, preset) {
   }
 }
 
+// Nomi dei Pokémon in ogni lingua (nomi.json, da scripts/nomi.mjs): [italiano, giapponese, coreano, cinese trad., cinese sempl.]
+let nomiP = null;
+const loadNomi = () => nomiP || (nomiP = fetch('nomi.json').then((r) => r.json()).catch(() => { nomiP = null; return []; }));
+const NOMI_COL = { ja: 1, ko: 2, 'zh-tw': 3, 'zh-cn': 4 };
+const MEGA = { ja: 'メガ', ko: '메가', 'zh-tw': '超級', 'zh-cn': '超级' };
+const REGIONS = {
+  alola: { ja: 'アローラ', ko: '알로라', 'zh-tw': '阿羅拉', 'zh-cn': '阿罗拉' },
+  galar: { ja: 'ガラル', ko: '가라르', 'zh-tw': '伽勒爾', 'zh-cn': '伽勒尔' },
+  hisui: { ja: 'ヒスイ', ko: '히스이', 'zh-tw': '洗翠', 'zh-cn': '洗翠' },
+  paldea: { ja: 'パルデア', ko: '팔데아', 'zh-tw': '帕底亞', 'zh-cn': '帕底亚' },
+};
+const normName = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+// Sigle in fondo al nome ("Xex" → x, ex; "VMAX" → vmax); le altre parole non contano
+const SUFFIXES = ['vmax', 'vstar', 'vunion', 'break', 'prism', 'gx', 'ex', 'x', 'y', 'v'];
+function suffixTokens(str) {
+  const out = [];
+  for (let w of String(str).toLowerCase().split(/[^a-z]+/)) {
+    while (w) { const t = SUFFIXES.find((x) => w.startsWith(x)); if (!t) break; out.push(t); w = w.slice(t.length); }
+  }
+  return out;
+}
+// Carte di una lingua asiatica che corrispondono a un nome scritto in italiano (es. "pikachu ex", "mega charizard x")
+function searchByItalian(cards, q, lang, nomi) {
+  const col = NOMI_COL[lang];
+  let qn = normName(q);
+  if (!col || qn.length < 2) return [];
+  let mega = false;
+  if (qn.startsWith('mega ')) { mega = true; qn = qn.slice(5); }
+  const hits = [];
+  for (const row of nomi) {
+    const it = normName(row[0]), nat = row[col];
+    if (!nat) continue;
+    if (it.includes(qn)) hits.push({ nat, rest: [], exact: it === qn });
+    else if (qn.startsWith(it + ' ')) hits.push({ nat, rest: qn.slice(it.length).trim().split(' '), exact: true });
+  }
+  hits.sort((a, b) => b.exact - a.exact);
+  const seen = new Set(), out = [];
+  for (const h of hits.slice(0, 40)) {
+    const want = suffixTokens(h.rest.join(' ')); // ex, V, VMAX, GX, X, Y…: devono esserci anche nella carta
+    const regions = h.rest.filter((w) => REGIONS[w]).map((w) => REGIONS[w][lang]);
+    // un Pokémon il cui nome contiene questo (Leafeon 葉伊布 contiene Eevee 伊布): quelle carte non sono di questo
+    const longer = nomi.map((r) => r[col]).filter((x) => x && x !== h.nat && x.includes(h.nat));
+    for (const c of cards) {
+      const n = c.name || '';
+      if (seen.has(c.id) || !n.includes(h.nat)) continue;
+      if (longer.some((x) => n.includes(x) && !n.replace(x, '').includes(h.nat))) continue;
+      if (!regions.every((r) => n.includes(r))) continue;
+      const rest = n.replace(h.nat, ' ');
+      const isMega = rest.includes(MEGA[lang]);
+      if (mega ? !isMega : (isMega && want.length)) continue;
+      const got = suffixTokens(rest);
+      if (!want.every((t) => got.includes(t))) continue;
+      seen.add(c.id); out.push(c);
+    }
+  }
+  return out;
+}
+
 async function renderCardSearch() {
   const lang = state.lang;
   setTitle('Cerca carta', true);
   view.innerHTML = `
-    <input type="search" id="cq" placeholder="Nome del Pokémon (almeno 2 lettere)" value="${esc(state.cardQ || '')}">
-    <p class="note">${icon('info')}<span>Ricerca tra le carte in ${langInfo(lang).flag} ${langInfo(lang).label.toLowerCase()}. Cambia lingua dal catalogo.</span></p>
+    <input type="search" id="cq" placeholder="Nome del Pokémon in italiano (almeno 2 lettere)" value="${esc(state.cardQ || '')}">
+    <p class="note">${icon('info')}<span>Ricerca tra le carte in ${langInfo(lang).flag} ${langInfo(lang).label.toLowerCase()}${NOMI_COL[lang] ? ': scrivi il nome italiano del Pokémon (anche con ex, V, GX, Mega…). Allenatori ed Energie vanno cercati con il nome nella lingua della carta' : ''}. Cambia lingua dal catalogo.</span></p>
     <div id="out">${loading('Carico l\'elenco delle carte…')}</div>`;
-  let cards = null;
+  let cards = null, nomi = [];
   $('#cq').oninput = (e) => { state.cardQ = e.target.value; if (cards) draw(); };
   try {
-    cards = await getJSON(`/${lang}/cards`, 14);
+    [cards, nomi] = await Promise.all([getJSON(`/${lang}/cards`, 14), NOMI_COL[lang] ? loadNomi() : []]);
   } catch (e) {
     $('#out').innerHTML = emptyHTML('Elenco non raggiungibile', `Riprova quando sei connessa. <span class="muted">(${esc(e.message)})</span>`);
     return;
@@ -2060,8 +2118,11 @@ async function renderCardSearch() {
   const draw = () => {
     const q = (state.cardQ || '').trim().toLowerCase();
     if (q.length < 2) { out.innerHTML = ''; return; }
-    const res = cards.filter((c) => (c.name || '').toLowerCase().includes(q)).slice(0, 120);
-    if (!res.length) { out.innerHTML = emptyHTML('Nessuna carta trovata', 'Controlla il nome: va scritto nella lingua scelta.'); return; }
+    const direct = cards.filter((c) => (c.name || '').toLowerCase().includes(q));
+    const byIt = searchByItalian(cards, q, lang, nomi);
+    const ids = new Set(byIt.map((c) => c.id));
+    const res = byIt.concat(direct.filter((c) => !ids.has(c.id))).slice(0, 120);
+    if (!res.length) { out.innerHTML = emptyHTML('Nessuna carta trovata', NOMI_COL[lang] ? 'Controlla il nome italiano del Pokémon.' : 'Controlla il nome.'); return; }
     out.innerHTML = `<div class="grid">${res.map((c) => tileHTML({ ...c, lang, imageLang: c.image ? lang : null }, owned.get(ownKey(lang, c.id)), wish.has(ownKey(lang, c.id)))).join('')}</div>`;
     out.querySelectorAll('.tile').forEach((t) => {
       t.onclick = async () => {

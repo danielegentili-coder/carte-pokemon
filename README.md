@@ -13,6 +13,7 @@ Web app offline per catalogare le carte Pokémon TCG (italiano, giapponese, cine
 - Full art riconosciute dalla rarità, con correzioni a mano: restano sul telefono e con "Salva nell'app" vanno (tramite una issue GitHub e `.github/workflows/fullart.yml`) nel file `fullart.json` del ramo `correzioni`, valido per tutti i telefoni. Nel catalogo si possono correggere più carte insieme.
 - Copie gradate: casa di gradazione, voto, certificato e valore (che sostituisce il prezzo Cardmarket nel valore della collezione).
 - Espansioni in ordine di uscita, dalla più recente: le date sono raccolte ogni giorno (`scripts/uscite.mjs`) nel file `uscite.json` del ramo `prezzi`.
+- Ricerca per nome: per giapponese, cinese e coreano si scrive il nome italiano del Pokémon (anche con ex, V, GX, Mega, Alola…), grazie a `nomi.json` generato da `scripts/nomi.mjs` con i dati di PokeAPI.
 - Backup ed import in un file JSON dalla scheda "Backup".
 
 ## Installazione su iPhone
