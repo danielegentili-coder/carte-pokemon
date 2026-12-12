@@ -40,6 +40,10 @@ jobs:
         continue-on-error: true
         run: node scripts/uscite.mjs data
 
+      - name: Nomi dei Pokémon in ogni lingua (per la ricerca col nome italiano)
+        continue-on-error: true
+        run: node scripts/nomi.mjs data
+
       - name: Pubblica (un solo commit, così il repository resta leggero)
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

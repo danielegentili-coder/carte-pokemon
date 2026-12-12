@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 32; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 33; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -140,12 +140,12 @@ async function getJSON(path, maxAgeDays = 7, force = false) {
 }
 
 async function getSets(lang, force) {
-  const sets = await getJSON(`/${lang}/sets`, 7, force);
+  const sets = await getJSON(`/${lang}/sets`, 1, force); // nuove espansioni: le vedo entro un giorno
   return Array.isArray(sets) ? sets : [];
 }
 
 async function getSet(lang, setId, force = false) {
-  const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 7, force);
+  const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 2, force);
   const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
   const fb = FALLBACK[lang];
   if (fb && cards.some((c) => !c.image || !c.name)) {
@@ -981,7 +981,7 @@ async function rarityConcepts(group, onProgress) {
     }
   }
   // nomi italiani (e quali carte esistono davvero in italiano)
-  const itList = await getJSON('/it/cards', 14).catch(() => null);
+  const itList = await getJSON('/it/cards', 3).catch(() => null);
   const itNames = itList ? new Map(itList.map((c) => [c.id, c])) : null;
   const items = lists.filter((x) => x.bl === 'ja' || !itNames || itNames.has(x.id));
   const [lp, mine] = await Promise.all([latestPrices(), ownedIdentities()]);
@@ -1557,10 +1557,10 @@ function renderWishlist() {
 
 /* ============ Catalogo ============ */
 // Codice della serie di ogni espansione (serve per gli indirizzi delle immagini)
-async function serieMap(lang) {
+async function serieMap(lang, force = false) {
   const k = 'serieMap:' + lang;
   const cached = JSON.parse(localStorage.getItem(k) || 'null');
-  if (cached && Date.now() - cached.at < 14 * DAY) return cached.m;
+  if (cached && !force && Date.now() - cached.at < 14 * DAY) return cached.m;
   const series = (await getJSON(`/${lang}/series`, 30).catch(() => null)) || [];
   const m = {};
   await pool(series, 4, async (se) => {
@@ -1584,7 +1584,10 @@ async function setLogos(lang, sets) {
     else need.push(s);
   }
   if (need.length) {
-    const sm = await serieMap(lang).catch(() => ({}));
+    let sm = await serieMap(lang).catch(() => ({}));
+    // espansione nuova non ancora nell'elenco salvato: lo riscarico (al massimo una volta al giorno)
+    const stale = JSON.parse(localStorage.getItem('serieMap:' + lang) || 'null');
+    if (need.some((s) => !sm[s.id]) && stale && Date.now() - stale.at > DAY) sm = await serieMap(lang, true).catch(() => sm);
     for (const s of need) {
       const se = sm[s.id];
       const tot = s.cardCount?.total || s.cardCount?.official;
@@ -2040,9 +2043,13 @@ async function renderRarityGroup(g, scope, preset) {
   }
 }
 
-// Nomi dei Pokémon in ogni lingua (nomi.json, da scripts/nomi.mjs): [italiano, giapponese, coreano, cinese trad., cinese sempl.]
+// Nomi dei Pokémon in ogni lingua: [italiano, giapponese, coreano, cinese trad., cinese sempl.]
+// La copia nell'app vale offline; quella del ramo "prezzi" si aggiorna ogni giorno (nuovi Pokémon): uso la più completa
 let nomiP = null;
-const loadNomi = () => nomiP || (nomiP = fetch('nomi.json').then((r) => r.json()).catch(() => { nomiP = null; return []; }));
+const loadNomi = () => nomiP || (nomiP = Promise.all([
+  fetch('nomi.json').then((r) => r.json()).catch(() => []),
+  getRaw('nomi.json', 1).catch(() => null),
+]).then(([a, b]) => (Array.isArray(b) && b.length > a.length ? b : a)).then((n) => { if (!n.length) nomiP = null; return n; }));
 const NOMI_COL = { ja: 1, ko: 2, 'zh-tw': 3, 'zh-cn': 4 };
 const MEGA = { ja: 'メガ', ko: '메가', 'zh-tw': '超級', 'zh-cn': '超级' };
 const REGIONS = {
@@ -2108,7 +2115,7 @@ async function renderCardSearch() {
   let cards = null, nomi = [];
   $('#cq').oninput = (e) => { state.cardQ = e.target.value; if (cards) draw(); };
   try {
-    [cards, nomi] = await Promise.all([getJSON(`/${lang}/cards`, 14), NOMI_COL[lang] ? loadNomi() : []]);
+    [cards, nomi] = await Promise.all([getJSON(`/${lang}/cards`, 3), NOMI_COL[lang] ? loadNomi() : []]);
   } catch (e) {
     $('#out').innerHTML = emptyHTML('Elenco non raggiungibile', `Riprova quando sei connessa. <span class="muted">(${esc(e.message)})</span>`);
     return;
