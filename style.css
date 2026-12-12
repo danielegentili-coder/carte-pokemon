@@ -467,6 +467,24 @@ body.selmode .tabs { visibility: hidden; }
 .selbar .btn[disabled] { opacity: .45; }
 .fa-row .chip svg, .langs .chip svg { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
 
+.grades { margin: 0 0 10px; }
+.grades:has(.grow-row) { background: var(--surface-2); border: 1px solid var(--line); border-radius: 18px; padding: 6px 10px 10px; }
+.grow-row { padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.grow-row:first-of-type { border-top: 0; }
+.gr-line { display: flex; gap: 8px; align-items: center; }
+.gr-line + .gr-line, .grow-row > input { margin-top: 8px; }
+.gr-line select, .gr-line input { flex: 1; min-width: 0; margin: 0; }
+.gr-x { flex: none; width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); display: grid; place-items: center; }
+.gr-x svg { width: 16px; height: 16px; }
+.gr-foot { padding: 4px 2px 0; }
+.gr-foot .linkbtn { text-decoration: none; }
+.gr-line select[data-f="co"] { flex: .75; }
+.gr-line select[data-f="g"] { flex: 1.25; }
+.gr-lab label { flex: 1; min-width: 0; margin: 0; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.gr-lab label input { display: block; width: 100%; margin-top: 4px; }
+.gr-note { font-size: 12.5px; color: var(--muted); margin: 8px 2px 0; }
+.tile .grade { position: absolute; left: 6px; top: 28px; z-index: 2; background: #111; color: #fff; font-size: 11px; font-weight: 750; letter-spacing: .02em; padding: 3px 7px; border-radius: 7px; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+
 /* ============ Toast ============ */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);

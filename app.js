@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 21; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 22; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -432,12 +432,50 @@ function priceOf(key, vid) {
   return m[vid] ?? null;
 }
 // Valore delle copie possedute di una carta (null se non si conosce il prezzo)
+/* ---- Carte gradate: ogni copia gradata ha casa, voto, certificato e (se lo sai) il suo valore ---- */
+const GRADERS = [
+  { k: 'PSA', label: 'PSA' },
+  { k: 'BGS', label: 'BGS' },
+  { k: 'CGC', label: 'CGC' },
+  { k: 'SGC', label: 'SGC' },
+  { k: 'TAG', label: 'TAG' },
+  { k: 'ACE', label: 'ACE' },
+  { k: 'GMA', label: 'GMA' },
+  { k: 'altra', label: 'Altra' },
+];
+const halves = (from, to) => { const o = []; for (let x = from; x >= to; x -= 0.5) o.push(String(x)); return o; };
+function gradeOptions(co) {
+  const num = (list) => list.map((g) => [g, g]);
+  switch (co) {
+    case 'PSA': return [['10', '10 Gem Mint'], ['9', '9 Mint'], ['8.5', '8.5'], ['8', '8 NM-MT'], ...num(halves(7.5, 1)), ['A', 'Authentic (senza voto)']];
+    case 'BGS': return [['10 BL', '10 Black Label'], ['10 P', '10 Pristine'], ['9.5', '9.5 Gem Mint'], ['9', '9 Mint'], ...num(halves(8.5, 1)), ['A', 'Authentic (senza voto)']];
+    case 'CGC': case 'SGC': case 'TAG': return [['10 P', '10 Pristine'], ['10', '10 Gem Mint'], ['9.5', '9.5 Mint+'], ['9', '9 Mint'], ...num(halves(8.5, 1)), ['A', 'Authentic (senza voto)']];
+    case 'ACE': case 'GMA': return [...num(['10', '9', '8', '7', '6', '5', '4', '3', '2', '1']), ['A', 'Authentic (senza voto)']];
+    default: return [['10 P', '10 Pristine'], ...num(halves(10, 1)), ['A', 'Authentic (senza voto)']];
+  }
+}
+const graderName = (gr) => (gr.co === 'altra' ? (gr.other || 'Altra') : gr.co);
+const gradeLabel = (gr) => `${graderName(gr)} ${gr.g === 'A' ? 'Authentic' : gr.g === '10 BL' ? '10 Black Label' : gr.g === '10 P' ? '10 Pristine' : gr.g}`;
+const gradeShort = (gr) => `${graderName(gr)} ${gr.g === 'A' ? 'AUTH' : gr.g}`;
+const gradesOf = (rec) => (Array.isArray(rec?.grades) ? rec.grades.filter((g) => g && g.co && g.g) : []);
+
 function cardValue(rec) {
-  if (rec.custom) return rec.manualValue != null ? rec.manualValue * (rec.qty || 0) : null;
+  const gr = gradesOf(rec);
+  const valued = gr.filter((g) => g.val != null);
+  const extra = valued.reduce((s, g) => s + g.val, 0);
   let tot = 0, known = false;
-  for (const [vid, q] of Object.entries(variantQty(rec))) {
-    const pr = priceOf(rec.key, vid);
-    if (pr != null) { tot += pr * q; known = true; }
+  if (rec.custom) { if (rec.manualValue != null) { tot = rec.manualValue * (rec.qty || 0); known = true; } }
+  else {
+    for (const [vid, q] of Object.entries(variantQty(rec))) {
+      const pr = priceOf(rec.key, vid);
+      if (pr != null) { tot += pr * q; known = true; }
+    }
+  }
+  // le copie gradate con un valore indicato da te contano per quel valore, non per il prezzo da non gradata
+  if (valued.length) {
+    const q = rec.qty || 0;
+    const raw = known && q ? (tot / q) * Math.min(valued.length, q) : 0;
+    return Math.max(0, tot - raw) + extra;
   }
   return known ? tot : null;
 }
@@ -1210,6 +1248,7 @@ function tileHTML(c, rec, wished, priceKey, priceMode = 'unit') {
     <div class="tile${q ? ' owned' : ''}" data-id="${esc(c.id)}" data-lang="${esc(c.lang || '')}">
       <div class="img${src ? ' has' : ''}" data-alt="${esc(alt)}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : esc(alt)}</div>
       ${q ? `<div class="qty">${q}</div>` : ''}
+      ${gradesOf(rec).length ? `<div class="grade">${esc(gradeShort(gradesOf(rec)[0]))}${gradesOf(rec).length > 1 ? ` +${gradesOf(rec).length - 1}` : ''}</div>` : ''}
       ${wished && !q ? `<div class="wish">${icon('star-fill')}</div>` : ''}
       ${shownLang && shownLang !== c.lang && FB_LABEL[shownLang] ? `<div class="fb">${FB_LABEL[shownLang]}</div>` : ''}
       <div class="cap">${c.localId ? `<b>${esc(c.localId)}</b> ` : ''}${esc(c.name || '')}</div>
@@ -2018,6 +2057,7 @@ function openCard(rec, card, after) {
       ${(() => { const L = urlLang(src) || rec.imageLang; return L && L !== rec.lang && FB_NAME[L] && !rec.photo ? `<div class="meta fbn">Immagine della versione ${FB_NAME[L]}</div>` : ''; })()}
       <div id="cPrice" class="cprice"></div>
       <div id="cVars" class="vars"></div>
+      <div id="cGrades" class="grades"></div>
       <button class="btn secondary wishbtn" id="wishBtn"></button>
       <div id="wishBox"${wished ? '' : ' hidden'}>
         <div id="wishVarBox"></div>
@@ -2092,6 +2132,52 @@ function openCard(rec, card, after) {
     box.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => { const k = b.dataset.m; vq[k] = Math.max(0, (vq[k] || 0) - 1); if (!vq[k]) delete vq[k]; drawVars(); }; });
     box.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => { const k = b.dataset.p; vq[k] = (vq[k] || 0) + 1; drawVars(); }; });
     box.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { chartVid = b.dataset.pick; drawVars(); drawPrice(); }; });
+    const gh = $('#cGrades .vars-h b', dlg);
+    if (gh) gh.textContent = `${grades.length} su ${total()}`;
+  };
+
+  /* ---- copie gradate ---- */
+  const grades = gradesOf(rec).map((g) => ({ ...g }));
+  const drawGrades = () => {
+    const box = $('#cGrades', dlg);
+    if (!grades.length) {
+      box.innerHTML = `<button class="btn secondary full" id="addGrade">${icon('plus')}È gradata? Aggiungi la gradazione</button>`;
+    } else {
+      box.innerHTML = `<div class="vars-h"><span>Copie gradate</span><b>${grades.length} su ${total()}</b></div>
+        ${grades.map((g, i) => `
+          <div class="grow-row" data-gi="${i}">
+            <div class="gr-line">
+              <select data-f="co" aria-label="Casa di gradazione">${GRADERS.map((x) => `<option value="${x.k}"${x.k === g.co ? ' selected' : ''}>${x.label}</option>`).join('')}</select>
+              <select data-f="g" aria-label="Voto">${gradeOptions(g.co).map(([v, l]) => `<option value="${esc(v)}"${v === g.g ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+              <button class="gr-x" data-rm="${i}" aria-label="Togli questa gradazione">${icon('x')}</button>
+            </div>
+            ${g.co === 'altra' ? `<input type="text" data-f="other" placeholder="Nome della casa di gradazione" value="${esc(g.other || '')}" autocomplete="off">` : ''}
+            <div class="gr-line gr-lab">
+              <label>N° certificato<input type="text" data-f="cert" inputmode="numeric" placeholder="facoltativo" value="${esc(g.cert || '')}" autocomplete="off"></label>
+              <label>Valore (€)<input type="number" data-f="val" inputmode="decimal" step="0.01" min="0" placeholder="facoltativo" value="${g.val ?? ''}"></label>
+            </div>
+          </div>`).join('')}
+        <div class="gr-foot"><button class="linkbtn" id="addGrade">+ Un'altra copia gradata</button></div>
+        <p class="gr-note">Il prezzo di Cardmarket è per carte non gradate: se indichi il valore della gradata, conta quello nel valore della collezione.</p>`;
+    }
+    $('#addGrade', box).onclick = () => {
+      // una copia gradata è una delle copie: se non ce ne sono abbastanza ne aggiungo una
+      if (grades.length >= total()) { const k = (variants && variants.length ? defVariant(variants).id : null) || Object.keys(vq)[0] || 'std'; vq[k] = (vq[k] || 0) + 1; drawVars(); }
+      grades.push({ co: 'PSA', g: '10', cert: '', val: null });
+      drawGrades();
+    };
+    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { grades.splice(Number(b.dataset.rm), 1); drawGrades(); }; });
+    box.querySelectorAll('[data-gi]').forEach((row) => {
+      const g = grades[Number(row.dataset.gi)];
+      row.querySelectorAll('[data-f]').forEach((el) => {
+        el.onchange = el.oninput = () => {
+          const f = el.dataset.f;
+          if (f === 'val') { const n = parseFloat(String(el.value).replace(',', '.')); g.val = Number.isFinite(n) && n >= 0 ? n : null; return; }
+          g[f] = el.value;
+          if (f === 'co') { if (!gradeOptions(g.co).some(([v]) => v === g.g)) g.g = gradeOptions(g.co)[0][0]; drawGrades(); }
+        };
+      });
+    });
   };
 
   /* ---- prezzo e andamento ---- */
@@ -2225,7 +2311,7 @@ function openCard(rec, card, after) {
     drawWish();
   };
 
-  drawVars(); drawPrice(); drawWish();
+  drawVars(); drawPrice(); drawWish(); drawGrades();
 
   if (!rec.custom && rec.cardId) {
     cardInfo(rec.lang, rec.cardId).then((inf) => {
@@ -2257,6 +2343,9 @@ function openCard(rec, card, after) {
     const gotIt = wasWished && wished && !wasOwned && qty > 0;
     if (gotIt) wished = false;
     const out = { ...rec, qty, vq: { ...vq }, vl, note: $('#note', dlg).value.trim(), photo, paid: num('#paid') };
+    // copie gradate (non più delle copie che hai)
+    out.grades = grades.filter((g) => g.co && g.g).slice(0, qty).map((g) => ({ co: g.co, g: g.g, other: g.co === 'altra' ? (g.other || '').trim() : undefined, cert: (g.cert || '').trim() || undefined, val: g.val ?? undefined }));
+    if (!out.grades.length) delete out.grades;
     if (rec.custom) out.manualValue = num('#mval');
     if (variants && variants.length && info) rememberPrices(rec.key, info);
     await saveOwned(out);
