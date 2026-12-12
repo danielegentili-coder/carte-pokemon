@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 41; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 42; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -1792,11 +1792,10 @@ async function renderSet(lang, setId, force = false) {
     <div class="langs">
       ${(() => {
         const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
-        return ['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)} <span class="n">${n[f]}</span></button>`).join('')
-          + `<button class="chip${filt === 'fullart' ? ' active' : ''}" data-f="fullart">Full art</button>`
-          + (cards.length ? `<button class="chip" id="selFa">${icon('star')}Full art: seleziona</button>` : '');
+        return ['tutte', 'possedute', 'mancanti', 'wishlist'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)} <span class="n">${n[f]}</span></button>`).join('');
       })()}
     </div>
+    ${cards.length ? `<div class="fa-row"><button class="chip${filt === 'fullart' ? ' active' : ''}" data-f="fullart">${icon(filt === 'fullart' ? 'star-fill' : 'star')}Solo full art</button><span class="grow"></span><button class="chip" id="selFa">${filt === 'fullart' ? icon('x') + 'Togli le non full art' : icon('star') + 'Seleziona full art'}</button></div>` : ''}
     ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="note">${icon('info')}<span>Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</span></p>` : ''}
     ${set.fromFb ? `<p class="note">${icon('info')}<span>Il catalogo non ha l'elenco in ${langInfo(lang).label.toLowerCase()} di questa espansione: carte e nomi vengono dalla versione ${FB_NAME[set.fromFb]}. Dove c'è, la foto è quella ${FB_NAME[lang] || ''}.</span></p>` : ''}
     ${!cards.length ? emptyHTML('Carte non ancora in catalogo', 'Il catalogo non ha l\'elenco di questa espansione. Puoi aggiungere le carte dalla scheda “A mano”.') : ''}
