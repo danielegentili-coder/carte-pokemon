@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 27; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 28; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -1386,7 +1386,7 @@ function renderCollection() {
       <input type="search" id="q" placeholder="Cerca per nome, numero o set" value="${esc(state.colQ || '')}">
       <div class="seg" style="flex:none"><button data-sort="set" class="${sort === 'set' ? 'on' : ''}">Set</button><button data-sort="rarity" class="${sort === 'rarity' ? 'on' : ''}">Rarità</button><button data-sort="value" class="${sort === 'value' ? 'on' : ''}">€</button></div>
     </div>
-    <div class="fa-row"><button class="chip${state.colFA ? ' active' : ''}" id="faOnly">${icon(state.colFA ? 'star-fill' : 'star')}Solo full art</button><span class="fa-sum grow" id="faSum"></span>${state.colFA ? `<button class="chip" id="selFa">${icon('x')}Togli più carte</button>` : ''}</div>
+    <div class="fa-row"><button class="chip${state.colFA ? ' active' : ''}" id="faOnly">${icon(state.colFA ? 'star-fill' : 'star')}Solo full art</button><span class="fa-sum grow" id="faSum"></span></div>
     </div>
     <div id="out"></div>`;
   if (mode === 'mine') view.insertBefore(langChips(state.colLang, (c) => { state.colLang = c; render(); }, true), view.firstChild);
@@ -1395,11 +1395,6 @@ function renderCollection() {
   if (mode === 'miss') { renderMissing($('#out')); return; }
   view.querySelectorAll('[data-sort]').forEach((b) => { b.onclick = () => { state.colSort = b.dataset.sort; render(); }; });
   $('#faOnly').onclick = () => { state.colFA = !state.colFA; render(); };
-  if ($('#selFa')) $('#selFa').onclick = () => startSelect({
-    root: $('#out'), attr: 'data-id',
-    actions: [{ label: 'Non sono full art', run: (keys) => bulkFullArt(keys.map((k) => owned.get(k)).filter(Boolean).map((r) => (r.custom || !r.cardId ? { custom: true, id: r.key } : { lang: r.lang, id: r.cardId })), false) }],
-    after: () => render(),
-  });
 
   const out = $('#out');
   let faSet = null;
@@ -1987,7 +1982,7 @@ async function renderRarityGroup(g, scope, preset) {
       </div>
       <div class="set-prices"><div><span>Mancano</span><b>${sm.total - sm.have}</b></div><div><span>Per completare</span><b>${fmtEur(sm.missValue, true)}</b></div>
         <div class="sp-load" id="altLoad">Prezzo più basso tra le lingue, con la bandiera della lingua${sm.unpriced ? ` · ${sm.unpriced} senza prezzo` : ''}</div></div>
-      <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}${g.k === 'fullart' && shown.length ? `<button class="chip" id="selFa">${icon('x')}Togli più carte</button>` : ''}</div>
+      <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}</div>
       <div class="grid" id="grid">${shown.slice(0, limit).map(conceptTile).join('')}</div>
       ${shown.length > limit ? `<p class="center" style="margin-top:18px"><button class="btn secondary" id="more">Mostra altre ${Math.min(PAGE, shown.length - limit)} (ne restano ${shown.length - limit})</button></p>` : ''}
       ${!shown.length ? emptyHTML(filt === 'mancanti' ? 'Le hai tutte!' : 'Nessuna carta', '') : ''}`;
@@ -2001,18 +1996,6 @@ async function renderRarityGroup(g, scope, preset) {
       if (rest > 0) $('#more').textContent = `Mostra altre ${Math.min(PAGE, rest)} (ne restano ${rest})`; else $('#more').parentNode.remove();
     };
     view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.rarFilters[fk] = b.dataset.f; renderRarityGroup(g, scope, list); }; });
-    if ($('#selFa')) $('#selFa').onclick = () => startSelect({
-      root: $('#grid'), attr: 'data-c',
-      actions: [{ label: 'Non sono full art', run: async (ids) => {
-        const items = ids.flatMap((idk) => { const c = list.find((x) => x.idk === idk); return c ? (idk.startsWith('solo:') ? c.members : [c.members[0]]) : []; });
-        await bulkFullArt(items.map((m) => ({ lang: m.lang, id: m.id })), false);
-        const gone = new Set(ids);
-        for (let i = list.length - 1; i >= 0; i--) if (gone.has(list[i].idk)) list.splice(i, 1);
-        if (scope.all) rarMem.set('fullart', list);
-        $('#grid').querySelectorAll('.tile[data-c]').forEach((t) => { if (gone.has(t.dataset.c)) t.remove(); });
-      } }],
-      after: () => { faChanged = false; renderRarityGroup(g, scope, list); },
-    });
     bindTiles(view);
   };
   // molte carte (le full art sono quasi 3000): le mostro a pagine
