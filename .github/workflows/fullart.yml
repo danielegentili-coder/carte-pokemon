@@ -49,6 +49,6 @@ jobs:
           N: ${{ steps.merge.outputs.n }}
           ISSUE: ${{ github.event.issue.number }}
         run: |
-          if [ "$OK" = "success" ]; then msg="Salvate nell'app: $N correzioni. Tra qualche minuto valgono su tutti i telefoni."; else msg="Non sono riuscito a salvare queste correzioni: riprova dall'app."; fi
+          if [ "$OK" = "success" ]; then if [ "$N" = "1" ]; then cosa="1 correzione"; else cosa="$N correzioni"; fi; msg="Salvate nell'app: $cosa. Tra qualche minuto valgono su tutti i telefoni."; else msg="Non sono riuscito a salvare queste correzioni: riprova dall'app."; fi
           gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$msg" > /dev/null
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f state=closed -f state_reason=completed > /dev/null
