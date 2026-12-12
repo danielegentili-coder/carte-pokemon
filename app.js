@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 13; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 14; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -1107,9 +1107,11 @@ async function renderCatalog(force = false) {
       <input type="search" id="q" placeholder="Cerca espansione" value="${esc(state.catQ || '')}">
       <button class="btn secondary small" id="findCard" style="flex:none;height:46px;border-radius:14px">${icon('cards')}Per nome</button>
     </div>
+    <button class="btn secondary full" id="byRarity" style="margin-top:10px">${icon('star')}Per rarità, in tutte le lingue</button>
     <div id="out">${loading('Carico le espansioni…')}</div>`;
   view.insertBefore(langChips(state.lang, (c) => { state.lang = c; localStorage.setItem('lang', c); render(); }), view.firstChild);
   $('#findCard').onclick = () => push(renderCardSearch);
+  $('#byRarity').onclick = () => push(() => renderRarities({ all: true }));
 
   let sets;
   const lang = state.lang;
@@ -1179,6 +1181,7 @@ async function renderSet(lang, setId, force = false) {
       </div>
     </div>
     ${cards.length ? '<div class="set-prices" id="setPrices"></div>' : ''}
+    ${cards.length ? `<button class="btn secondary full" id="setRarity" style="margin:-4px 0 14px">${icon('star')}Per rarità, in tutte le lingue</button>` : ''}
     <div class="langs">
       ${(() => {
         const n = { tutte: cards.length, possedute: have, mancanti: cards.length - have, wishlist: cards.filter((c) => wish.has(ownKey(lang, c.id))).length };
@@ -1190,6 +1193,7 @@ async function renderSet(lang, setId, force = false) {
     <div class="grid" id="grid"></div>
     <p class="center" style="margin-top:24px"><button class="btn ghost small" id="refreshSet">${icon('refresh')}Aggiorna questa espansione</button></p>`;
   $('#refreshSet').onclick = () => renderSet(lang, setId, true);
+  if ($('#setRarity')) $('#setRarity').onclick = () => push(() => renderRarities({ lang, setId: set.id, setName: set.name }));
   view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.setFilter = b.dataset.f; renderSet(lang, setId); }; });
 
   const shown = cards.filter((c) => {
