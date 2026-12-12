@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 20; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 21; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -797,14 +797,20 @@ function startSelect({ root, attr, actions, after }) {
     };
     paintDone();
   };
+  // con migliaia di carte non ridisegno la griglia: cambio solo la casella toccata e la barra
+  let total = tiles().length;
   const paint = () => {
-    const ts = tiles();
-    ts.forEach((t) => t.classList.toggle('sel', sel.has(t.getAttribute(attr))));
     bar.innerHTML = `<div class="sb-top"><b>${sel.size ? `${sel.size} selezionat${sel.size === 1 ? 'a' : 'e'}` : 'Tocca le carte'}</b>
-        <button class="linkbtn" data-a="all">${sel.size && sel.size === ts.length ? 'Nessuna' : 'Tutte'}</button><button class="linkbtn" data-a="x">Annulla</button></div>
+        <button class="linkbtn" data-a="all">${sel.size && sel.size === total ? 'Nessuna' : 'Tutte'}</button><button class="linkbtn" data-a="x">Annulla</button></div>
       <div class="sb-acts">${actions.map((a, i) => `<button class="btn${a.secondary ? ' secondary' : ''}" data-i="${i}"${sel.size ? '' : ' disabled'}>${a.label}</button>`).join('')}</div>`;
     bar.querySelector('[data-a="x"]').onclick = stop;
-    bar.querySelector('[data-a="all"]').onclick = () => { if (sel.size === ts.length) sel.clear(); else ts.forEach((t) => sel.add(t.getAttribute(attr))); paint(); };
+    bar.querySelector('[data-a="all"]').onclick = () => {
+      const ts = tiles(); total = ts.length;
+      const none = sel.size === total;
+      sel.clear();
+      ts.forEach((t) => { if (!none) sel.add(t.getAttribute(attr)); t.classList.toggle('sel', !none); });
+      paint();
+    };
     bar.querySelectorAll('[data-i]').forEach((b) => {
       b.onclick = async () => {
         const n = sel.size;
@@ -821,6 +827,7 @@ function startSelect({ root, attr, actions, after }) {
     e.stopPropagation(); e.preventDefault();
     const id = t.getAttribute(attr);
     if (sel.has(id)) sel.delete(id); else sel.add(id);
+    t.classList.toggle('sel', sel.has(id));
     paint();
   };
   root.addEventListener('click', onClick, true);
@@ -1870,8 +1877,18 @@ async function renderRarityGroup(g, scope, preset) {
       <div class="set-prices"><div><span>Mancano</span><b>${sm.total - sm.have}</b></div><div><span>Per completare</span><b>${fmtEur(sm.missValue, true)}</b></div>
         <div class="sp-load" id="altLoad">Prezzo più basso tra le lingue, con la bandiera della lingua${sm.unpriced ? ` · ${sm.unpriced} senza prezzo` : ''}</div></div>
       <div class="langs">${['mancanti', 'possedute', 'tutte'].map((f) => `<button class="chip${f === filt ? ' active' : ''}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}${g.k === 'fullart' && shown.length ? `<button class="chip" id="selFa">${icon('x')}Togli più carte</button>` : ''}</div>
-      <div class="grid" id="grid">${shown.map(conceptTile).join('')}</div>
+      <div class="grid" id="grid">${shown.slice(0, limit).map(conceptTile).join('')}</div>
+      ${shown.length > limit ? `<p class="center" style="margin-top:18px"><button class="btn secondary" id="more">Mostra altre ${Math.min(PAGE, shown.length - limit)} (ne restano ${shown.length - limit})</button></p>` : ''}
       ${!shown.length ? emptyHTML(filt === 'mancanti' ? 'Le hai tutte!' : 'Nessuna carta', '') : ''}`;
+    if ($('#more')) $('#more').onclick = () => {
+      // aggiungo le successive senza ridisegnare quelle già mostrate
+      const next = shown.slice(limit, limit + PAGE);
+      limit += PAGE;
+      $('#grid').insertAdjacentHTML('beforeend', next.map(conceptTile).join(''));
+      bindTiles($('#grid'));
+      const rest = shown.length - limit;
+      if (rest > 0) $('#more').textContent = `Mostra altre ${Math.min(PAGE, rest)} (ne restano ${rest})`; else $('#more').parentNode.remove();
+    };
     view.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.rarFilters[fk] = b.dataset.f; renderRarityGroup(g, scope, list); }; });
     if ($('#selFa')) $('#selFa').onclick = () => startSelect({
       root: $('#grid'), attr: 'data-c',
@@ -1885,7 +1902,14 @@ async function renderRarityGroup(g, scope, preset) {
       } }],
       after: () => { faChanged = false; renderRarityGroup(g, scope, list); },
     });
-    view.querySelectorAll('.tile[data-c]').forEach((t) => {
+    bindTiles(view);
+  };
+  // molte carte (le full art sono quasi 3000): le mostro a pagine
+  const PAGE = 120;
+  let limit = PAGE;
+  const bindTiles = (root) => {
+    root.querySelectorAll('.tile[data-c]').forEach((t) => {
+      if (t.onclick) return;
       t.onclick = () => {
         const c = list.find((x) => x.idk === t.dataset.c);
         const ok = c.ownedKeys.map((k) => owned.get(k)).find(Boolean);

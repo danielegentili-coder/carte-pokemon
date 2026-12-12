@@ -449,9 +449,7 @@ details.more summary::-webkit-details-marker { display: none; }
 .linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 650; text-decoration: underline; }
 
 .selecting .tile { cursor: pointer; }
-.selecting .tile .img { transition: transform .15s var(--ease), opacity .15s; }
-.selecting .tile:not(.sel) .img { opacity: .55; }
-.selecting .tile.sel .img { transform: scale(.94); outline: 3px solid var(--accent); outline-offset: 2px; }
+.selecting .tile.sel .img { outline: 3px solid var(--accent); outline-offset: 2px; }
 .selecting .tile::after { content: ''; position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.25); box-shadow: 0 1px 4px rgba(0,0,0,.3); z-index: 3; }
 .selecting .tile.sel::after { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/14px no-repeat; }
 body.selmode .tabs { visibility: hidden; }
