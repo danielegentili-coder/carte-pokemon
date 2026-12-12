@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 14; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 15; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -64,6 +64,36 @@ async function loadOwned() {
   owned = new Map((await idbAll('owned')).map((r) => [r.key, r]));
   wish = new Map((await idbAll('wish')).map((r) => [r.key, r]));
   await loadHistory();
+}
+// Carte salvate senza immagine (o prima delle correzioni): la cerco di nuovo dalla loro espansione
+async function repairImages() {
+  if (localStorage.getItem('imgRepair') === '15') return;
+  const groups = new Map();
+  for (const [store, map] of [['owned', owned], ['wish', wish]]) {
+    for (const r of map.values()) {
+      if (r.custom || r.photo || !r.setId || !r.cardId || (r.image && r.imageLang)) continue;
+      const k = r.lang + '|' + r.setId;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push([store, r]);
+    }
+  }
+  let changed = false;
+  await pool([...groups.entries()], 3, async ([k, list]) => {
+    const [lang, setId] = k.split('|');
+    const set = await getSet(lang, setId).catch(() => null);
+    if (!set) return;
+    const byId = new Map(set.cards.map((c) => [c.id, c]));
+    for (const [store, r] of list) {
+      const c = byId.get(r.cardId);
+      if (!c?.image || c.image === r.image) continue;
+      const nr = { ...r, image: c.image, imageLang: c.imageLang };
+      (store === 'owned' ? owned : wish).set(nr.key, nr);
+      await idbPut(store, nr);
+      changed = true;
+    }
+  });
+  localStorage.setItem('imgRepair', '15');
+  if (changed && ['collezione', 'wishlist'].includes(state.tab) && !state.stack.length) render();
 }
 // Campi della carta che servono anche alla wishlist
 const cardFields = (r) => ({
@@ -137,16 +167,71 @@ async function getSet(lang, setId, force = false) {
       }
     } catch { /* nessun set giapponese corrispondente */ }
   }
+  // nessuna immagine indicata: provo comunque l'indirizzo standard (e le sue alternative)
+  if (set.serie?.id) {
+    for (const c of cards) if (!c.image && c.localId) { c.image = guessImage(lang, set.serie.id, set.id, c.localId); c.imageLang = lang; c.guessed = true; }
+  }
   return { ...set, cards };
 }
 
-const img = (base, q = 'low') => (base ? `${base}/${q}.webp` : '');
+// Immagini: TCGdex a volte le tiene in una cartella diversa (sm7.5 → sm75, swsh9tg → swsh9…)
+// o solo in un'altra lingua. Se un indirizzo non va, provo le alternative e mi ricordo quella giusta.
+const IMG_RE = /^https:\/\/assets\.tcgdex\.net\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/;
+let imgFix = {};
+try { imgFix = JSON.parse(localStorage.getItem('imgFix') || '{}'); } catch { imgFix = {}; }
+let imgFixT = 0;
+function saveImgFix(orig, found) {
+  imgFix[orig] = found;
+  clearTimeout(imgFixT);
+  imgFixT = setTimeout(() => {
+    const keys = Object.keys(imgFix);
+    if (keys.length > 6000) keys.slice(0, keys.length - 6000).forEach((k) => delete imgFix[k]);
+    try { localStorage.setItem('imgFix', JSON.stringify(imgFix)); } catch { /* spazio pieno */ }
+  }, 800);
+}
+function imgAlternatives(base) {
+  const m = IMG_RE.exec(base || '');
+  if (!m) return [];
+  const [, L, S, X, N] = m;
+  const strip = X.replace(/(sv|gg|tg|cc)$/i, '');
+  const ids = [...new Set([X, X.replace(/\./g, ''), strip, strip.replace(/\./g, '')])];
+  const asian = ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(L);
+  const langs = [...new Set([L, ...(asian ? ['ja', 'zh-tw'] : ['en', 'it', 'de', 'fr'])])];
+  const out = [];
+  for (const l of langs) for (const id of ids) out.push(`https://assets.tcgdex.net/${l}/${S}/${id}/${N}`);
+  return out.filter((u) => u !== base);
+}
+const img = (base, q = 'low') => {
+  if (!base) return '';
+  let f = imgFix[base];
+  if (f && f[0] === '-') {
+    if (Date.now() - Number(f.slice(1)) < 7 * 864e5) return '';
+    f = null;
+  }
+  return `${f || base}/${q}.webp`;
+};
 const guessImage = (lang, serieId, setId, localId) => `https://assets.tcgdex.net/${lang}/${encodeURIComponent(serieId)}/${encodeURIComponent(setId)}/${encodeURIComponent(localId)}`;
 
 // Immagine che non si carica: al suo posto metto il nome della carta
 document.addEventListener('error', (e) => {
   const im = e.target;
   if (!(im instanceof HTMLImageElement)) return;
+  // prova la prossima cartella/lingua possibile
+  const mm = /^(https:\/\/assets\.tcgdex\.net\/.+)\/(low|high)\.webp$/.exec(im.src);
+  if (mm && !im.src.includes('/logo') ) {
+    const orig = im.dataset.orig || mm[1];
+    if (!im.dataset.orig) { im.dataset.orig = orig; im.dataset.alts = JSON.stringify(imgAlternatives(orig)); }
+    const alts = JSON.parse(im.dataset.alts || '[]');
+    const next = alts.shift();
+    im.dataset.alts = JSON.stringify(alts);
+    if (next) {
+      im.onload = () => { saveImgFix(orig, next); im.onload = null; };
+      im.src = `${next}/${mm[2]}.webp`;
+      return;
+    }
+    if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); // non trovata: riprovo fra una settimana
+  }
+  if (im.classList.contains('thumb')) { im.style.visibility = 'hidden'; return; }
   const box = im.closest('.tile .img');
   if (box) { box.classList.remove('has'); box.textContent = box.dataset.alt || ''; return; }
   if (im.classList.contains('big')) im.remove();
@@ -1064,7 +1149,7 @@ function renderWishlist() {
       const l = langInfo(r.lang);
       const src = img(r.image);
       return `<li class="tap" data-id="${esc(r.key)}">
-        ${src ? `<img class="thumb" loading="lazy" src="${esc(src)}" alt="" onerror="this.style.visibility='hidden'">` : '<span class="thumb"></span>'}
+        ${src ? `<img class="thumb" loading="lazy" src="${esc(src)}" alt="">` : '<span class="thumb"></span>'}
         <div class="grow"><div class="t">${esc(r.name || r.localId || 'Carta')}</div>
         <div class="sub">${l.flag} ${esc(r.setName || r.setId || '')}${r.localId ? ' · n° ' + esc(r.localId) : ''}${r.wvLabel ? ' · ' + esc(r.wvLabel) : ''}</div>
         ${(r.langs || []).length > 1 ? `<div class="sub">Va bene in: ${r.langs.map((x) => langInfo(x).flag).join(' ')}</div>` : ''}
@@ -2047,6 +2132,7 @@ function showUpdateBar(v) {
   await loadOwned();
   updateWishDot();
   render();
+  repairImages().catch(() => {});
   // prezzi: una volta al giorno li riscarico e salvo il "fotogramma" di oggi
   priceJob.listeners.add(() => {
     if (state.stack.length || $('#cardDialog').open) return;
