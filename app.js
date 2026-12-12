@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 28; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 29; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -147,13 +147,6 @@ async function getSets(lang, force) {
 async function getSet(lang, setId, force = false) {
   const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 7, force);
   const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
-  // TCGdex spesso non indica l'immagine delle carte giapponesi anche quando il file esiste:
-  // provo l'indirizzo standard (se non esiste, la casella mostra il nome della carta)
-  if (lang === 'ja' && set.serie?.id) {
-    for (const c of cards) {
-      if (!c.image && c.localId) { c.image = guessImage('ja', set.serie.id, set.id, c.localId); c.imageLang = 'ja'; c.guessed = true; }
-    }
-  }
   const fb = FALLBACK[lang];
   if (fb && cards.some((c) => !c.image || !c.name)) {
     try {
@@ -167,7 +160,8 @@ async function getSet(lang, setId, force = false) {
       }
     } catch { /* nessun set giapponese corrispondente */ }
   }
-  // nessuna immagine indicata: provo comunque l'indirizzo standard (e le sue alternative)
+  // nessuna immagine indicata (succede spesso per le giapponesi anche se il file esiste):
+  // provo l'indirizzo standard e le sue alternative; se non va, la casella mostra il nome della carta
   if (set.serie?.id) {
     for (const c of cards) if (!c.image && c.localId) { c.image = guessImage(lang, set.serie.id, set.id, c.localId); c.imageLang = lang; c.guessed = true; }
   }
@@ -223,7 +217,7 @@ document.addEventListener('error', (e) => {
   if (!(im instanceof HTMLImageElement)) return;
   // prova la prossima cartella/lingua possibile
   const mm = /^(https:\/\/assets\.tcgdex\.net\/.+)\/(low|high)\.webp$/.exec(im.src);
-  if (mm && !im.src.includes('/logo') ) {
+  if (mm && !im.src.includes('/logo')) {
     const orig = im.dataset.orig || mm[1];
     if (!im.dataset.orig) { im.dataset.orig = orig; im.dataset.alts = JSON.stringify(imgAlternatives(orig)); }
     const alts = JSON.parse(im.dataset.alts || '[]');
@@ -450,7 +444,6 @@ function priceOf(key, vid) {
   if (vid === 'std') return m._def ?? null;
   return m[vid] ?? null;
 }
-// Valore delle copie possedute di una carta (null se non si conosce il prezzo)
 /* ---- Carte gradate: ogni copia gradata ha casa, voto, certificato e (se lo sai) il suo valore ---- */
 const GRADERS = [
   { k: 'PSA', label: 'PSA' },
@@ -474,10 +467,10 @@ function gradeOptions(co) {
   }
 }
 const graderName = (gr) => (gr.co === 'altra' ? (gr.other || 'Altra') : gr.co);
-const gradeLabel = (gr) => `${graderName(gr)} ${gr.g === 'A' ? 'Authentic' : gr.g === '10 BL' ? '10 Black Label' : gr.g === '10 P' ? '10 Pristine' : gr.g}`;
 const gradeShort = (gr) => `${graderName(gr)} ${gr.g === 'A' ? 'AUTH' : gr.g}`;
 const gradesOf = (rec) => (Array.isArray(rec?.grades) ? rec.grades.filter((g) => g && g.co && g.g) : []);
 
+// Valore delle copie possedute di una carta (null se non si conosce il prezzo)
 function cardValue(rec) {
   const gr = gradesOf(rec);
   const valued = gr.filter((g) => g.val != null);
@@ -498,9 +491,9 @@ function cardValue(rec) {
   }
   return known ? tot : null;
 }
-// Prezzo di una carta della wishlist (variante scelta, altrimenti quella principale)
-// Carta della wishlist in una lingua accettata (stesso codice nella stessa "famiglia" di lingue)
+// "Famiglia" di lingue: stessi codici delle carte (it/en/de/fr… → en; ja/ko/zh → ja)
 const familyOf = (l) => BASE_LANG[l] || l;
+// Carta della wishlist in una lingua accettata (stesso codice nella stessa famiglia di lingue)
 function wishIdFor(w, L) {
   if (L === w.lang) return w.cardId;
   return w.alts?.[L] || (familyOf(L) === familyOf(w.lang) ? w.cardId : null);
@@ -719,7 +712,7 @@ const groupOf = (rarity) => R2G.get(String(rarity || '').toLowerCase()) || null;
 // Dati essenziali di una carta (rarità, identità, prodotto Cardmarket), salvati per 30 giorni
 const metaMem = new Map();
 function cardMeta(lang, id) {
-  const bl = BASE_LANG[lang] || lang;
+  const bl = familyOf(lang);
   const k = bl + ':' + id;
   if (metaMem.has(k)) return metaMem.get(k);
   const pr = (async () => {
@@ -759,11 +752,10 @@ function identity(m) {
 /* ---- Full art: riconosciute dalla rarità, correggibili a mano carta per carta ---- */
 const FA_GROUPS = ['illus', 'sir', 'ultra', 'hyper', 'megahyper', 'shinyultra', 'secret', 'chr', 'csr', 'fat'];
 const FA_RAW = ['shiny rare v', 'shiny rare vmax']; // le V cromatiche di Destino Splendente sono full art
-const FULLART = { k: 'fullart', label: 'Full art', r: [], special: true };
+const FULLART = { k: 'fullart', label: 'Full art', r: [] };
 let faChanged = false; // una correzione fatta nella scheda della carta: le liste delle full art vanno ricalcolate
 let faOv = {};
 try { faOv = JSON.parse(localStorage.getItem('faOv') || '{}'); } catch { faOv = {}; }
-const faBl = (lang) => BASE_LANG[lang] || lang;
 // la correzione vale per la stessa carta in tutte le lingue (stessa "identità")
 const faKeyOf = (m, bl, id) => identity(m) || `c:${bl}:${id}`;
 const faAuto = (m) => { const g = groupOf(m?.r); return !!(g && FA_GROUPS.includes(g.k)) || FA_RAW.includes(String(m?.r || '').toLowerCase()); };
@@ -781,13 +773,13 @@ function faEntry(k) {
 function faOverride(m, bl, id) { const o = faEntry(faKeyOf(m, bl, id)) || faEntry(`c:${bl}:${id}`); return o ? !!o.v : null; }
 function isFullArt(m, bl, id) { const o = faOverride(m, bl, id); return o != null ? o : faAuto(m); }
 function saveFaOv() { localStorage.setItem('faOv', JSON.stringify(faOv)); rarMem.delete('fullart'); localStorage.removeItem('rar:fullart'); }
-function setFullArt(m, bl, id, v) {
+function setFullArt(m, bl, id, v, save = true) {
   const k = faKeyOf(m, bl, id);
   delete faOv[`c:${bl}:${id}`];
   const auto = v == null || v === faAuto(m);
   if (auto && !(faShared[k] && faShared[k].v != null)) delete faOv[k];
   else faOv[k] = { v: auto ? null : (v ? 1 : 0), bl, id, at: Date.now() };
-  saveFaOv();
+  if (save) saveFaOv();
 }
 // correzioni fatte su questo telefono e non ancora salvate nell'app
 const faPendingKeys = () => Object.keys(faOv).filter((k) => {
@@ -799,8 +791,7 @@ const faIsPending = (m, bl, id) => faPendingKeys().includes(faKeyOf(m, bl, id));
 async function loadFaShared() {
   try {
     const r = await fetch(FA_SHARED_URL + '?t=' + Date.now(), { cache: 'no-store' });
-    if (r.status === 404) return;
-    if (!r.ok) return;
+    if (!r.ok) return; // 404 = nessuna correzione ancora salvata
     const d = await r.json();
     faShared = d && d.ov && typeof d.ov === 'object' ? d.ov : {};
     localStorage.setItem('faShared', JSON.stringify(faShared));
@@ -815,13 +806,13 @@ async function loadFaShared() {
   } catch { /* offline: uso la copia salvata */ }
 }
 const faUnsent = () => faPendingKeys().filter((k) => !faOv[k].sent).length;
-// Cambia "full art sì/no" a tante carte insieme: items = [{ lang, id }] (id = codice della carta, o chiave per quelle a mano)
+// Cambia "full art sì/no" a tante carte insieme: items = [{ lang, id }]
 async function bulkFullArt(items, v) {
-  await pool(items, 6, async ({ lang, id, custom }) => {
-    if (custom) return setFullArt(null, 'custom', id, v);
+  await pool(items, 6, async ({ lang, id }) => {
     const m = await cardMeta(lang, id).catch(() => null);
-    setFullArt(m, faBl(lang), id, v);
+    setFullArt(m, familyOf(lang), id, v, false);
   });
+  saveFaOv();
   faChanged = true;
 }
 // Selezione multipla sulle caselle di una griglia; la barra in basso prende il posto delle schede
@@ -848,7 +839,7 @@ function startSelect({ root, attr, actions, after }) {
       const left = faUnsent();
       bar.innerHTML = `<div class="sb-top"><b>${n} carte aggiornate su questo telefono</b></div>
         <div class="sb-acts">${left ? `<button class="btn" data-a="send">${icon('up')}Salva nell'app${left > 50 ? ` (${left})` : ''}</button>` : ''}<button class="btn secondary" data-a="close">${left ? 'Più tardi' : 'Chiudi'}</button></div>`;
-      bar.querySelector('[data-a="close"]').onclick = () => { stop(); after && after(); };
+      bar.querySelector('[data-a="close"]').onclick = () => { stop(); after?.(); };
       const sb = bar.querySelector('[data-a="send"]');
       if (sb) sb.onclick = () => { sendFullArt(); paintDone(); if (!faUnsent()) { toast('Premi “Submit new issue” su GitHub'); } };
     };
@@ -920,7 +911,7 @@ async function fullArtConcepts(onProgress) {
     i++;
     let list = rarMem.get(g.k);
     if (!list) {
-      list = await rarityConcepts(g, (d, t) => onProgress && onProgress(d, t, `${g.label} · ${i}/${parts.length}`));
+      list = await rarityConcepts(g, (d, t) => onProgress?.(d, t, `${g.label} · ${i}/${parts.length}`));
       rarMem.set(g.k, list);
       if (!g.k.startsWith('fa:')) localStorage.setItem('rar:' + g.k, JSON.stringify({ ...summary(list), at: Date.now() }));
     }
@@ -939,7 +930,7 @@ async function fullArtConcepts(onProgress) {
     }
   }
   // carte senza identità tolte a mano
-  for (const [k, c] of byK) { if (k.startsWith('solo:')) { const m0 = c.members[0]; const o = faEntry(`c:${faBl(m0.lang)}:${m0.id}`); if (o && !o.v) byK.delete(k); } }
+  for (const [k, c] of byK) { if (k.startsWith('solo:')) { const m0 = c.members[0]; const o = faEntry(`c:${familyOf(m0.lang)}:${m0.id}`); if (o && !o.v) byK.delete(k); } }
   return finishConcepts([...byK.values()], await ownedIdentities());
 }
 // Quali tra queste carte (collezione o wishlist) sono full art
@@ -948,7 +939,7 @@ async function fullArtKeys(recs) {
   await pool(recs, 8, async (r) => {
     if (r.custom || !r.cardId) { if (faEntry(`c:custom:${r.key}`)?.v) out.add(r.key); return; }
     const m = await cardMeta(r.lang, r.cardId).catch(() => null);
-    if (isFullArt(m, faBl(r.lang), r.cardId)) out.add(r.key);
+    if (isFullArt(m, familyOf(r.lang), r.cardId)) out.add(r.key);
   });
   return out;
 }
@@ -973,7 +964,7 @@ async function ownedIdentities(onProgress) {
   let done = 0;
   await pool(recs, 8, async (r) => {
     const m = await cardMeta(r.lang, r.cardId).catch(() => null);
-    done++; onProgress && onProgress(done, recs.length);
+    done++; onProgress?.(done, recs.length);
     const idk = identity(m);
     if (idk) { if (!out.has(idk)) out.set(idk, []); out.get(idk).push(r.key); }
   });
@@ -1010,7 +1001,7 @@ async function rarityConcepts(group, onProgress) {
     if (!concepts.has(idk)) concepts.set(idk, { idk, members: [] });
     concepts.get(idk).members.push(member);
   });
-  onProgress && onProgress(items.length, items.length);
+  onProgress?.(items.length, items.length);
   return finishConcepts([...concepts.values()], mine);
 }
 function finishConcepts(list, mine) {
@@ -1724,7 +1715,7 @@ async function renderSet(lang, setId, force = false) {
     const metas = new Map();
     await pool(cards, 8, async (c) => { metas.set(c.id, await cardMeta(lang, c.id).catch(() => null)); });
     if (!document.contains(view) || state.setFilter !== 'fullart') return;
-    faIds = new Set(cards.filter((c) => isFullArt(metas.get(c.id), faBl(lang), c.id)).map((c) => c.id));
+    faIds = new Set(cards.filter((c) => isFullArt(metas.get(c.id), familyOf(lang), c.id)).map((c) => c.id));
   }
   const shown = cards.filter((c) => {
     const k = ownKey(lang, c.id);
@@ -1786,7 +1777,7 @@ async function renderSet(lang, setId, force = false) {
 async function findAlternatives(lang, id) {
   const m = await cardMeta(lang, id).catch(() => null);
   if (!m || !m.il) return { exact: [], maybe: [] };
-  const tb = (BASE_LANG[lang] || lang) === 'en' ? 'ja' : 'en';
+  const tb = familyOf(lang) === 'en' ? 'ja' : 'en';
   const q = (m.dex && m.dex.length ? `dexId=eq:${m.dex[0]}` : `category=eq:${encodeURIComponent(m.c || '')}`) + `&illustrator=eq:${encodeURIComponent(m.il)}`;
   const list = (await getJSON(`/${tb}/cards?${q}`, 30).catch(() => [])) || [];
   const idk = identity(m);
@@ -1830,7 +1821,7 @@ async function countRarities(keys, onEach) {
       if (!list) continue;
       rarMem.set(k, list);
       localStorage.setItem(rarCacheKey(k), JSON.stringify({ ...summary(list), at: Date.now() }));
-      onEach && onEach(k);
+      onEach?.(k);
     }
   } finally { rarCounting = false; }
 }
@@ -1903,7 +1894,7 @@ async function renderRarities(scope) {
     });
   }
   const groups = [...byGroup.values()].map((x) => ({ ...x, list: finishConcepts(x.list, mine) }));
-  const faList = groups.flatMap((x) => x.list).filter((c) => { const m0 = c.members[0]; return isFullArt(metas.get(m0.id), faBl(lang), m0.id); });
+  const faList = groups.flatMap((x) => x.list).filter((c) => { const m0 = c.members[0]; return isFullArt(metas.get(m0.id), familyOf(lang), m0.id); });
   if (faList.length) groups.unshift({ g: FULLART, list: faList });
   scope.groups = groups;
   view.innerHTML = `
@@ -2076,7 +2067,7 @@ async function renderCardSearch() {
           try {
             const full = await getJSON(`/${lang}/cards/${encodeURIComponent(c.id)}`, 30);
             if (full.set) { rec.setId = full.set.id; rec.setName = full.set.name || full.set.id; }
-            if (!rec.image && lang === 'ja' && full.set?.serie?.id && full.localId) { rec.image = guessImage('ja', full.set.serie.id, full.set.id, full.localId); rec.imageLang = 'ja'; }
+            if (!rec.image && full.set?.serie?.id && full.localId) { rec.image = guessImage(lang, full.set.serie.id, full.set.id, full.localId); rec.imageLang = lang; }
           } catch { /* offline: tengo il codice dedotto */ }
         }
         openCard(rec, c, draw);
@@ -2142,7 +2133,7 @@ function openCard(rec, card, after) {
     const box = $('#faBox', dlg);
     const custom = rec.custom || !rec.cardId;
     const m = custom ? null : await cardMeta(rec.lang, rec.cardId).catch(() => null);
-    const bl = custom ? 'custom' : faBl(rec.lang);
+    const bl = custom ? 'custom' : familyOf(rec.lang);
     const id = custom ? rec.key : rec.cardId;
     const paint = () => {
       if (!document.contains(box)) return;
@@ -2390,17 +2381,16 @@ function openCard(rec, card, after) {
     let photo = rec.photo || null;
     if ($('#rmPhoto', dlg)?.checked) photo = null;
     if (f) photo = await shrinkPhoto(f);
-    const num = (id) => { const el = $(id, dlg); if (!el || el.value.trim() === '') return null; const n = parseFloat(el.value.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
     if (variants) for (const v of variants) if (vq[v.id]) vl[v.id] = v.label;
     const wasWished = wish.has(rec.key);
     // appena arriva la prima copia di una carta desiderata la tolgo dalla wishlist
     const gotIt = wasWished && wished && !wasOwned && qty > 0;
     if (gotIt) wished = false;
-    const out = { ...rec, qty, vq: { ...vq }, vl, note: $('#note', dlg).value.trim(), photo, paid: num('#paid') };
+    const out = { ...rec, qty, vq: { ...vq }, vl, note: $('#note', dlg).value.trim(), photo, paid: numVal('#paid', dlg) };
     // copie gradate (non più delle copie che hai)
     out.grades = grades.filter((g) => g.co && g.g).slice(0, qty).map((g) => ({ co: g.co, g: g.g, other: g.co === 'altra' ? (g.other || '').trim() : undefined, cert: (g.cert || '').trim() || undefined, val: g.val ?? undefined }));
     if (!out.grades.length) delete out.grades;
-    if (rec.custom) out.manualValue = num('#mval');
+    if (rec.custom) out.manualValue = numVal('#mval', dlg);
     if (variants && variants.length && info) rememberPrices(rec.key, info);
     await saveOwned(out);
     const wvSel = variants && variants.length > 1 ? (wv || defVariant(variants).id) : null;
@@ -2423,7 +2413,7 @@ function openCard(rec, card, after) {
     toast(msg || 'Nessuna copia: non salvata');
     updateWishDot();
     if (owned.size || wish.size) saveSnapshot().catch(() => {}); // il valore di oggi segue subito la modifica
-    after && after();
+    after?.();
   };
   dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); }; // tocco fuori dalla scheda = chiudi
   dlg.showModal();
@@ -2479,8 +2469,9 @@ function renderManual() {
   };
 }
 
-function numVal(sel) {
-  const el = $(sel);
+// Numero da un campo (accetta la virgola); null se vuoto o non valido
+function numVal(sel, root) {
+  const el = $(sel, root);
   if (!el || el.value.trim() === '') return null;
   const n = parseFloat(el.value.replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? n : null;

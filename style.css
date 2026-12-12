@@ -206,8 +206,6 @@ label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; co
   font-size: 12.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .badge.grey { background: var(--bg-2); color: var(--muted); }
-.badge.gold { background: var(--gold-soft); color: #9a6f00; }
-@media (prefers-color-scheme: dark) { .badge.gold { color: var(--gold); } }
 
 /* ============ Griglia carte ============ */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 12px; margin-top: 10px; }
@@ -311,14 +309,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .42); -webkit-backdrop-filter: blur
 .dlg .meta.fbn { font-size: 12.5px; margin-top: 2px; }
 .dlg .x { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--bg-2); color: var(--muted); display: flex; align-items: center; justify-content: center; }
 .dlg .x svg { width: 16px; height: 16px; }
-.stepper {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin: 18px 0 10px; padding: 8px; background: var(--surface-2); border-radius: 18px; border: 1px solid var(--line);
-}
-.stepper .lbl { padding-left: 8px; font-weight: 600; color: var(--ink-2); flex: 1; }
-.stepper button { width: 44px; height: 44px; border-radius: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 22px; box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; }
-.stepper button svg { width: 18px; height: 18px; }
-.stepper b { font-size: 24px; min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
 .wishbtn { width: 100%; justify-content: center; margin: 0; }
 .wishbtn svg { color: var(--gold); }
 .wishbtn.on { background: var(--gold-soft); border-color: transparent; color: #8a6300; }
