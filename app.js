@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 18; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 19; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -710,15 +710,71 @@ const faBl = (lang) => BASE_LANG[lang] || lang;
 // la correzione vale per la stessa carta in tutte le lingue (stessa "identità")
 const faKeyOf = (m, bl, id) => identity(m) || `c:${bl}:${id}`;
 const faAuto = (m) => { const g = groupOf(m?.r); return !!(g && FA_GROUPS.includes(g.k)) || FA_RAW.includes(String(m?.r || '').toLowerCase()); };
-function faOverride(m, bl, id) { const o = faOv[faKeyOf(m, bl, id)] || faOv[`c:${bl}:${id}`]; return o ? !!o.v : null; }
+// Correzioni salvate "nell'app": file condiviso sul ramo "correzioni", valido per tutti i telefoni
+const FA_SHARED_URL = 'https://raw.githubusercontent.com/danielegentili-coder/carte-pokemon/correzioni/fullart.json';
+const FA_ISSUE_URL = 'https://github.com/danielegentili-coder/carte-pokemon/issues/new';
+let faShared = {};
+try { faShared = JSON.parse(localStorage.getItem('faShared') || '{}'); } catch { faShared = {}; }
+// la correzione più recente tra telefono e app; v: null = "automatico"
+function faEntry(k) {
+  const a = faOv[k], b = faShared[k];
+  const o = !a ? b : !b ? a : (a.at >= b.at ? a : b);
+  return o && o.v != null ? o : null;
+}
+function faOverride(m, bl, id) { const o = faEntry(faKeyOf(m, bl, id)) || faEntry(`c:${bl}:${id}`); return o ? !!o.v : null; }
 function isFullArt(m, bl, id) { const o = faOverride(m, bl, id); return o != null ? o : faAuto(m); }
 function saveFaOv() { localStorage.setItem('faOv', JSON.stringify(faOv)); rarMem.delete('fullart'); localStorage.removeItem('rar:fullart'); }
 function setFullArt(m, bl, id, v) {
   const k = faKeyOf(m, bl, id);
   delete faOv[`c:${bl}:${id}`];
-  if (v == null || v === faAuto(m)) delete faOv[k];
-  else faOv[k] = { v: v ? 1 : 0, bl, id, at: Date.now() };
+  const auto = v == null || v === faAuto(m);
+  if (auto && !(faShared[k] && faShared[k].v != null)) delete faOv[k];
+  else faOv[k] = { v: auto ? null : (v ? 1 : 0), bl, id, at: Date.now() };
   saveFaOv();
+}
+// correzioni fatte su questo telefono e non ancora salvate nell'app
+const faPendingKeys = () => Object.keys(faOv).filter((k) => {
+  const o = faOv[k];
+  if (o.bl === 'custom' || !o.id) return false;
+  return (faShared[k]?.v ?? null) !== (o.v ?? null);
+});
+const faIsPending = (m, bl, id) => faPendingKeys().includes(faKeyOf(m, bl, id));
+async function loadFaShared() {
+  try {
+    const r = await fetch(FA_SHARED_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    if (r.status === 404) return;
+    if (!r.ok) return;
+    const d = await r.json();
+    faShared = d && d.ov && typeof d.ov === 'object' ? d.ov : {};
+    localStorage.setItem('faShared', JSON.stringify(faShared));
+    // quelle ormai salvate nell'app non servono più sul telefono
+    let changed = false;
+    for (const [k, o] of Object.entries(faOv)) {
+      const sh = faShared[k];
+      if (sh && (sh.v ?? null) === (o.v ?? null) && sh.at >= o.at) { delete faOv[k]; changed = true; }
+    }
+    if (changed) localStorage.setItem('faOv', JSON.stringify(faOv));
+    rarMem.delete('fullart');
+  } catch { /* offline: uso la copia salvata */ }
+}
+// Apre GitHub con la segnalazione già pronta: basta premere "Submit new issue"
+function sendFullArt() {
+  const keys = faPendingKeys();
+  if (!keys.length) { toast('Nessuna correzione da salvare'); return 0; }
+  const pick = {};
+  let url = '';
+  for (const k of keys) {
+    const o = faOv[k];
+    const next = { ...pick, [k]: { v: o.v ?? null, bl: o.bl, id: o.id, at: o.at } };
+    const body = `Correzioni delle full art inviate dall'app «Le mie carte». Premi "Submit new issue" senza cambiare il testo: si salvano da sole.\n\n\`\`\`json\n${JSON.stringify(next, null, 1)}\n\`\`\``;
+    const u = `${FA_ISSUE_URL}?title=${encodeURIComponent(`[full art] ${Object.keys(next).length === 1 ? "1 correzione" : Object.keys(next).length + " correzioni"}`)}&body=${encodeURIComponent(body)}`;
+    if (u.length > 7500 && Object.keys(pick).length) break;
+    pick[k] = next[k]; url = u;
+  }
+  for (const k of Object.keys(pick)) faOv[k].sent = Date.now();
+  localStorage.setItem('faOv', JSON.stringify(faOv));
+  window.open(url, '_blank');
+  return Object.keys(pick).length;
 }
 // Tutte le full art di tutte le espansioni (unione delle rarità full art + correzioni)
 async function fullArtConcepts(onProgress) {
@@ -736,7 +792,9 @@ async function fullArtConcepts(onProgress) {
     for (const c of list) byK.set(c.idk, c);
   }
   const lp = await latestPrices();
-  for (const [k, o] of Object.entries(faOv)) {
+  for (const k of new Set([...Object.keys(faOv), ...Object.keys(faShared)])) {
+    const o = faEntry(k);
+    if (!o) continue;
     if (!o.v && byK.has(k)) byK.delete(k);
     if (o.v && !byK.has(k) && o.bl && o.id && o.bl !== 'custom') {
       const m = await cardMeta(o.bl, o.id).catch(() => null);
@@ -746,14 +804,14 @@ async function fullArtConcepts(onProgress) {
     }
   }
   // carte senza identità tolte a mano
-  for (const [k, c] of byK) { if (k.startsWith('solo:')) { const m0 = c.members[0]; const o = faOv[`c:${faBl(m0.lang)}:${m0.id}`]; if (o && !o.v) byK.delete(k); } }
+  for (const [k, c] of byK) { if (k.startsWith('solo:')) { const m0 = c.members[0]; const o = faEntry(`c:${faBl(m0.lang)}:${m0.id}`); if (o && !o.v) byK.delete(k); } }
   return finishConcepts([...byK.values()], await ownedIdentities());
 }
 // Quali tra queste carte (collezione o wishlist) sono full art
 async function fullArtKeys(recs) {
   const out = new Set();
   await pool(recs, 8, async (r) => {
-    if (r.custom || !r.cardId) { if (faOv[`c:custom:${r.key}`]?.v) out.add(r.key); return; }
+    if (r.custom || !r.cardId) { if (faEntry(`c:custom:${r.key}`)?.v) out.add(r.key); return; }
     const m = await cardMeta(r.lang, r.cardId).catch(() => null);
     if (isFullArt(m, faBl(r.lang), r.cardId)) out.add(r.key);
   });
@@ -1874,13 +1932,19 @@ function openCard(rec, card, after) {
       if (!document.contains(box)) return;
       const ov = faOverride(m, bl, id);
       const on = ov != null ? ov : faAuto(m);
-      const why = ov != null ? 'Deciso da te · <button class="linkbtn" id="faReset">torna automatico</button>'
-        : m?.r ? `Automatico, dalla rarità: ${esc(groupOf(m.r)?.label || m.r)}` : 'Automatico';
+      const pend = !custom && faIsPending(m, bl, id);
+      const sent = pend && faOv[faKeyOf(m, bl, id)]?.sent;
+      const why = (ov != null ? 'Deciso da te · <button class="linkbtn" id="faReset">torna automatico</button>'
+        : m?.r ? `Automatico, dalla rarità: ${esc(groupOf(m.r)?.label || m.r)}` : 'Automatico')
+        + (pend ? `<br>${sent ? 'Inviata: tra qualche minuto è salvata nell\'app · ' : 'Per ora solo su questo telefono · '}<button class="linkbtn" id="faSend">${sent ? 'invia di nuovo' : 'salva nell\'app'}</button>`
+          : !custom && (faShared[faKeyOf(m, bl, id)]) ? '<br>Salvata nell\'app, vale su tutti i telefoni' : '');
       box.innerHTML = `<div class="grow"><b>Full art</b><div class="sub">${why}</div></div>
         <div class="seg"><button data-fa="1" class="${on ? 'on' : ''}">Sì</button><button data-fa="0" class="${on ? '' : 'on'}">No</button></div>`;
       box.querySelectorAll('[data-fa]').forEach((b) => { b.onclick = () => { setFullArt(m, bl, id, b.dataset.fa === '1'); faChanged = true; paint(); }; });
       const rs = $('#faReset', box);
       if (rs) rs.onclick = () => { setFullArt(m, bl, id, null); faChanged = true; paint(); };
+      const sd = $('#faSend', box);
+      if (sd) sd.onclick = () => { sendFullArt(); paint(); };
     };
     paint();
   })();
@@ -2196,6 +2260,14 @@ function renderBackup() {
       </div>
     </div>
     <div class="box">
+      <h2><span class="ic">${icon('star')}</span>Correzioni full art</h2>
+      ${(() => {
+        const p = faPendingKeys().length, n = Object.values(faShared).filter((o) => o.v != null).length;
+        return `<p class="muted">Salvate nell'app, valide su tutti i telefoni: <b style="color:var(--ink)">${n}</b>.${p ? ` Solo su questo telefono: <b style="color:var(--ink)">${p}</b>.` : ''}</p>
+          ${p ? `<p class="muted">“Salva nell'app” apre GitHub con tutto già scritto: premi <b>Submit new issue</b> e in un paio di minuti sono salvate.</p><button class="btn full" id="faSendAll">${icon('up')}Salva nell'app (${p})</button>` : ''}`;
+      })()}
+    </div>
+    <div class="box">
       <h2><span class="ic">${icon('db')}</span>Spazio e catalogo</h2>
       <p class="muted" id="storage">…</p>
       <p class="muted">Svuotando la cache la collezione non viene toccata: si cancellano solo i dati scaricati, che verranno riscaricati quando servono.</p>
@@ -2207,6 +2279,7 @@ function renderBackup() {
       <button class="btn secondary small" id="checkUpd">Controlla aggiornamenti</button>
     </div>`;
   $('#exp').onclick = exportBackup;
+  if ($('#faSendAll')) $('#faSendAll').onclick = () => { sendFullArt(); setTimeout(renderBackup, 500); };
   $('#impMerge').onclick = () => importBackup(false);
   $('#impReplace').onclick = () => importBackup(true);
   $('#clearCache').onclick = async () => { await idbClear('cache'); toast('Cache svuotata'); renderBackup(); };
@@ -2363,6 +2436,8 @@ function showUpdateBar(v) {
   updateWishDot();
   render();
   repairImages().catch(() => {});
+  loadFaShared();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadFaShared(); });
   // prezzi: una volta al giorno li riscarico e salvo il "fotogramma" di oggi
   priceJob.listeners.add(() => {
     if (state.stack.length || $('#cardDialog').open) return;

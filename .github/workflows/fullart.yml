@@ -1,0 +1,54 @@
+# Correzioni delle full art inviate dall'app: arrivano come segnalazione ("issue") del proprietario
+# e vengono unite al file fullart.json del ramo "correzioni", letto da tutte le copie dell'app.
+name: Correzioni full art
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: correzioni
+  cancel-in-progress: false
+
+jobs:
+  salva:
+    # solo le segnalazioni aperte dal proprietario del repository, con il titolo giusto
+    if: github.event.issue.user.login == github.repository_owner && startsWith(github.event.issue.title, '[full art]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Unisci le correzioni
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp scripts/fullart.mjs "$RUNNER_TEMP/fullart.mjs"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --quiet origin correzioni; then
+            git checkout --quiet -B correzioni FETCH_HEAD
+          else
+            git checkout --quiet --orphan correzioni
+            git rm -rfq .
+          fi
+          node "$RUNNER_TEMP/fullart.mjs" fullart.json "$GITHUB_EVENT_PATH"
+          git add fullart.json
+          git commit --quiet -m "Correzioni full art (#${{ github.event.issue.number }})" || echo "Niente di nuovo"
+          git push --quiet origin correzioni
+      - name: Chiudi la segnalazione
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OK: ${{ steps.merge.outcome }}
+          N: ${{ steps.merge.outputs.n }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          if [ "$OK" = "success" ]; then msg="Salvate nell'app: $N correzioni. Tra qualche minuto valgono su tutti i telefoni."; else msg="Non sono riuscito a salvare queste correzioni: riprova dall'app."; fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$msg" > /dev/null
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f state=closed -f state_reason=completed > /dev/null
