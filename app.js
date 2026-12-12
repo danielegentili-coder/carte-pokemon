@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 36; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 37; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -148,7 +148,17 @@ async function getSet(lang, setId, force = false) {
   const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 2, force);
   const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
   const fb = FALLBACK[lang];
-  if (fb && cards.some((c) => !c.image || !c.name)) {
+  // espansione senza elenco delle carte in questa lingua (molte italiane vecchie su TCGdex): prendo quello della lingua di riserva
+  let fromFb = null;
+  if (fb && !cards.length) {
+    const other = await (fb === 'ja' ? getSet('ja', setId, force) : getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 2, force)).catch(() => null);
+    if (other?.cards?.length) {
+      fromFb = fb;
+      // per l'italiano provo prima la foto italiana (indirizzo standard, più sotto): se non c'è si passa da sola all'inglese
+      for (const c of other.cards) cards.push({ id: c.id, localId: c.localId, name: c.name, image: lang === 'it' ? null : c.image || null, imageLang: lang === 'it' || !c.image ? null : fb });
+    }
+  }
+  if (fb && !fromFb && cards.some((c) => !c.image || !c.name)) {
     try {
       const other = fb === 'ja' ? await getSet('ja', setId, force) : await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 7, force);
       const byNum = new Map((other.cards || []).map((c) => [c.localId, c]));
@@ -165,7 +175,7 @@ async function getSet(lang, setId, force = false) {
   if (set.serie?.id) {
     for (const c of cards) if (!c.image && c.localId) { c.image = guessImage(lang, set.serie.id, set.id, c.localId); c.imageLang = lang; c.guessed = true; }
   }
-  return { ...set, cards };
+  return { ...set, cards, fromFb };
 }
 
 // Immagini: TCGdex a volte le tiene in una cartella diversa (sm7.5 → sm75, swsh9tg → swsh9…)
@@ -1743,6 +1753,7 @@ async function renderSet(lang, setId, force = false) {
       })()}
     </div>
     ${FALLBACK[lang] && cards.some((c) => c.imageLang === FALLBACK[lang]) ? `<p class="note">${icon('info')}<span>Le immagini con “${FB_LABEL[FALLBACK[lang]]}” sono della versione ${FB_NAME[FALLBACK[lang]]}, perché manca quella in questa lingua.</span></p>` : ''}
+    ${set.fromFb ? `<p class="note">${icon('info')}<span>Il catalogo non ha l'elenco in ${langInfo(lang).label.toLowerCase()} di questa espansione: carte e nomi vengono dalla versione ${FB_NAME[set.fromFb]}. Dove c'è, la foto è quella ${FB_NAME[lang] || ''}.</span></p>` : ''}
     ${!cards.length ? emptyHTML('Carte non ancora in catalogo', 'Il catalogo non ha l\'elenco di questa espansione. Puoi aggiungere le carte dalla scheda “A mano”.') : ''}
     <div class="grid" id="grid"></div>
     <p class="center" style="margin-top:24px"><button class="btn ghost small" id="refreshSet">${icon('refresh')}Aggiorna questa espansione</button></p>`;
