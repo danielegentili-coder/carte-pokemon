@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 33; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 34; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -171,7 +171,7 @@ async function getSet(lang, setId, force = false) {
 // Immagini: TCGdex a volte le tiene in una cartella diversa (sm7.5 → sm75, swsh9tg → swsh9…)
 // o solo in un'altra lingua. Se un indirizzo non va, provo le alternative e mi ricordo quella giusta.
 const IMG_RE = /^https:\/\/assets\.tcgdex\.net\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/;
-const IMG_ALGO = '3'; // cambia quando miglioro la ricerca delle immagini: le vecchie "non trovata" non valgono più
+const IMG_ALGO = '4'; // cambia quando miglioro la ricerca delle immagini: le vecchie "non trovata" non valgono più
 let imgFix = {};
 try { imgFix = JSON.parse(localStorage.getItem('imgFix') || '{}'); } catch { imgFix = {}; }
 let imgFixT = 0;
@@ -288,16 +288,27 @@ function markImgLang(im, url) {
 const twinQueue = [];
 let twinRunning = 0;
 function italianTwin(jaId) {
-  const key = 'twin:' + jaId;
+  const key = 'twin2:' + jaId;
   const known = localStorage.getItem(key);
   if (known !== null) return Promise.resolve(known || null);
   return new Promise((res) => {
     twinQueue.push(async () => {
       let base = null;
       try {
-        const { exact } = await findAlternatives('ja', jaId);
-        const c = exact.find((x) => x.image) || exact[0];
-        if (c) base = c.image ? c.image.replace('assets.tcgdex.net/en/', 'assets.tcgdex.net/it/') : null;
+        // solo Pokémon: Allenatori ed Energie si riconoscono solo da tipo e illustratore, troppo poco (Iper Ball ≠ Pozione)
+        const jm = await cardMeta('ja', jaId).catch(() => null);
+        const { exact, maybe } = jm?.dex?.length ? await findAlternatives('ja', jaId) : { exact: [], maybe: [] };
+        // spesso la giapponese non ha la rarità ("None") e l'italiana sì ("Promo"…): vanno bene anche stesso Pokémon, PS e illustratore
+        const noRar = (m) => (identity(m) || '').split('|').slice(1).join('|');
+        const k = noRar(jm);
+        const loose = k ? maybe.filter((x) => noRar(x.meta) === k) : [];
+        const c = exact.find((x) => x.image) || loose.find((x) => x.image) || exact[0] || loose[0];
+        if (c?.image) base = c.image.replace('assets.tcgdex.net/en/', 'assets.tcgdex.net/it/');
+        else if (c) {
+          // il catalogo non indica l'immagine dell'italiana, ma il file spesso c'è: ricostruisco l'indirizzo
+          const se = await serieOf('en', c.meta.set);
+          if (se && c.localId) base = guessImage('it', se, c.meta.set, c.localId);
+        }
         localStorage.setItem(key, base || '');
       } catch { /* rete assente: riprovo un'altra volta */ }
       res(base);
@@ -1570,6 +1581,13 @@ async function serieMap(lang, force = false) {
   if (Object.keys(m).length) localStorage.setItem(k, JSON.stringify({ at: Date.now(), m }));
   return m;
 }
+// Serie di un'espansione (riscarico l'elenco se l'espansione è nuova, al massimo una volta al giorno)
+async function serieOf(lang, setId) {
+  let sm = await serieMap(lang).catch(() => ({}));
+  const saved = JSON.parse(localStorage.getItem('serieMap:' + lang) || 'null');
+  if (!sm[setId] && saved && Date.now() - saved.at > DAY) sm = await serieMap(lang, true).catch(() => sm);
+  return sm[setId] || null;
+}
 // Logo dell'espansione: quello della lingua, poi quello inglese (stesso codice), poi una carta dell'espansione
 async function setLogos(lang, sets) {
   const out = new Map();
@@ -1584,12 +1602,8 @@ async function setLogos(lang, sets) {
     else need.push(s);
   }
   if (need.length) {
-    let sm = await serieMap(lang).catch(() => ({}));
-    // espansione nuova non ancora nell'elenco salvato: lo riscarico (al massimo una volta al giorno)
-    const stale = JSON.parse(localStorage.getItem('serieMap:' + lang) || 'null');
-    if (need.some((s) => !sm[s.id]) && stale && Date.now() - stale.at > DAY) sm = await serieMap(lang, true).catch(() => sm);
     for (const s of need) {
-      const se = sm[s.id];
+      const se = await serieOf(lang, s.id);
       const tot = s.cardCount?.total || s.cardCount?.official;
       if (!se || !tot) continue;
       // l'ultima carta dell'espansione: di solito la più bella (oro, illustrazione speciale…)
