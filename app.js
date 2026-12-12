@@ -453,7 +453,7 @@ function lineChart(points, { height = 150, fmt = fmtEur } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'chart';
   if (points.length < 2) {
-    wrap.innerHTML = `<div class="chart-empty">${icon('info')}<span>${points.length ? 'Primo valore salvato oggi.' : 'Ancora nessun valore salvato.'} Il grafico si riempie giorno dopo giorno, ogni volta che apri l'app.</span></div>`;
+    wrap.innerHTML = `<div class="chart-empty">${icon('info')}<span>${points.length ? 'Primo valore salvato oggi.' : 'Ancora nessun valore salvato.'} Il grafico si riempie da solo giorno dopo giorno.</span></div>`;
     return wrap;
   }
   const W = 600, H = height, padT = 14, padB = 22, padX = 6;
@@ -724,6 +724,16 @@ function drawValueCard() {
   box.querySelectorAll('[data-range]').forEach((b) => { b.onclick = () => { state.range = b.dataset.range; drawValueCard(); }; });
   const rb = $('#vcRefresh');
   if (rb) rb.onclick = () => { serverMeta = undefined; shardCache.clear(); colSeries = null; colSeriesKey = ''; refreshPrices(true); };
+  // avviso se la raccolta giornaliera su GitHub si è fermata
+  getServerMeta().then((meta) => {
+    if (!meta?.last || !$('#valueCard') || $('#valueCard .vc-warn')) return;
+    const days = Math.round((Date.parse(localDate() + 'T12:00') - Date.parse(meta.last + 'T12:00')) / DAY);
+    if (days < 3) return;
+    const w = document.createElement('div');
+    w.className = 'vc-warn';
+    w.innerHTML = `${icon('info')}<span>Lo storico dei prezzi non si aggiorna da ${days} giorni (ultimo: ${new Date(meta.last + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}). Probabilmente GitHub ha messo in pausa la raccolta: apri la pagina e tocca <b>Enable workflow</b>, poi <b>Run workflow</b>.<br><a href="https://github.com/danielegentili-coder/carte-pokemon/actions/workflows/prezzi.yml" target="_blank" rel="noopener">Apri la raccolta prezzi su GitHub</a></span>`;
+    $('#valueCard .vc-foot').before(w);
+  }).catch(() => {});
   // storico dal server: lo calcolo una volta per composizione della collezione
   const key = [...owned.values()].map((r) => r.key + JSON.stringify(variantQty(r))).join('|') + '#' + prices.size;
   if (key !== colSeriesKey && !priceJob.running) {
