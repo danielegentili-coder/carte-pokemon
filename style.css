@@ -193,6 +193,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; co
 .list li .logo.mono span { max-width: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list li .logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .list li .logo.ok { background: none; }
+.list li .logo img.cardthumb { inset: 0 10px; width: calc(100% - 20px); object-fit: cover; object-position: center 18%; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .list li .logo.ok span { visibility: hidden; }
 .list li.tap { cursor: pointer; }
 .list li.tap:active { background: var(--surface-2); transform: none; }

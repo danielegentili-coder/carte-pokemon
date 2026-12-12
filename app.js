@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 23; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 25; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -198,9 +198,11 @@ function imgAlternatives(base) {
   const ids = [...new Set([X, X.replace(/\./g, ''), strip, strip.replace(/\./g, '')])];
   const asian = ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(L);
   const langs = [...new Set([L, ...(asian ? ['ja', 'zh-tw'] : ['en', 'it', 'de', 'fr'])])];
+  // numero con o senza zeri davanti (1 / 001)
+  const nums = /^\d+$/.test(N) ? [...new Set([N, N.padStart(3, '0'), String(Number(N))])] : [N];
   const out = [];
-  for (const l of langs) for (const id of ids) out.push(`https://assets.tcgdex.net/${l}/${S}/${id}/${N}`);
-  return out.filter((u) => u !== base);
+  for (const l of langs) for (const id of ids) for (const n of nums) out.push(`https://assets.tcgdex.net/${l}/${S}/${id}/${n}`);
+  return [...new Set(out)].filter((u) => u !== base);
 }
 const img = (base, q = 'low') => {
   if (!base) return '';
@@ -232,11 +234,19 @@ document.addEventListener('error', (e) => {
       im.src = `${next}/${mm[2]}.webp`;
       return;
     }
+    // un'altra immagine di riserva indicata dalla pagina (es. la prima carta dell'espansione)
+    if (im.dataset.next) {
+      const nx = im.dataset.next;
+      delete im.dataset.next; delete im.dataset.orig; delete im.dataset.itTried; delete im.dataset.rpTried;
+      if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now());
+      im.src = img(nx, mm[2]) || `${nx}/${mm[2]}.webp`;
+      return;
+    }
     // carta asiatica senza foto: cerco la stessa carta in italiano
     const om = IMG_RE.exec(orig);
     if (om && ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.itTried) {
       im.dataset.itTried = '1';
-      italianTwin(`${om[3]}-${om[4]}`).then((base) => {
+      italianTwin(`${om[3]}-${om[4]}`).then((b1) => b1 || (/^\d+$/.test(om[4]) && om[4].length < 3 ? italianTwin(`${om[3]}-${om[4].padStart(3, '0')}`) : null)).then((base) => {
         if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); return showNoImage(im); }
         im.dataset.alts = JSON.stringify(imgAlternatives(base));
         im.onload = () => { saveImgFix(orig, base); im.onload = null; markImgLang(im, base); };
@@ -247,7 +257,7 @@ document.addEventListener('error', (e) => {
     // ristampa (Collezione Classica, Celebrations…) senza foto: uso la foto della carta originale
     if (om && !['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.rpTried) {
       im.dataset.rpTried = '1';
-      reprintTwin(`${om[3]}-${om[4]}`).then((base) => {
+      reprintTwin(`${om[3]}-${om[4]}`).then((b1) => b1 || (/^\d+$/.test(om[4]) && om[4].length < 3 ? reprintTwin(`${om[3]}-${om[4].padStart(3, '0')}`) : null)).then((base) => {
         if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); return showNoImage(im); }
         const it = base.replace('assets.tcgdex.net/en/', `assets.tcgdex.net/${om[1]}/`);
         im.dataset.alts = JSON.stringify(imgAlternatives(it));
@@ -260,7 +270,13 @@ document.addEventListener('error', (e) => {
   }
   showNoImage(im);
 }, true);
+// logo o carta dell'espansione caricati (anche dopo aver provato altri indirizzi): nascondo il codice
+document.addEventListener('load', (e) => {
+  const im = e.target;
+  if (im instanceof HTMLImageElement && im.parentNode?.classList?.contains('logo')) im.parentNode.classList.add('ok');
+}, true);
 function showNoImage(im) {
+  if (im.closest('.logo')) { im.remove(); return; }
   if (im.classList.contains('thumb')) { im.style.visibility = 'hidden'; return; }
   const box = im.closest('.tile .img');
   if (box) { box.classList.remove('has'); box.textContent = box.dataset.alt || ''; return; }
@@ -1548,6 +1564,48 @@ function renderWishlist() {
 }
 
 /* ============ Catalogo ============ */
+// Codice della serie di ogni espansione (serve per gli indirizzi delle immagini)
+async function serieMap(lang) {
+  const k = 'serieMap:' + lang;
+  const cached = JSON.parse(localStorage.getItem(k) || 'null');
+  if (cached && Date.now() - cached.at < 14 * DAY) return cached.m;
+  const series = (await getJSON(`/${lang}/series`, 30).catch(() => null)) || [];
+  const m = {};
+  await pool(series, 4, async (se) => {
+    const d = await getJSON(`/${lang}/series/${encodeURIComponent(se.id)}`, 30).catch(() => null);
+    for (const st of d?.sets || []) m[st.id] = se.id;
+  });
+  if (Object.keys(m).length) localStorage.setItem(k, JSON.stringify({ at: Date.now(), m }));
+  return m;
+}
+// Logo dell'espansione: quello della lingua, poi quello inglese (stesso codice), poi una carta dell'espansione
+async function setLogos(lang, sets) {
+  const out = new Map();
+  const missing = sets.filter((s) => !s.logo);
+  let en = null;
+  if (missing.length && lang === 'it') en = new Map(((await getSets('en').catch(() => [])) || []).map((s) => [s.id, s]));
+  const parent = (id) => id.replace(/(sv|gg|tg|cc)$/i, '');
+  const need = [];
+  for (const s of sets) {
+    const l = s.logo || en?.get(s.id)?.logo || en?.get(parent(s.id))?.logo;
+    if (l) out.set(s.id, { src: l + '.webp' });
+    else need.push(s);
+  }
+  if (need.length) {
+    const sm = await serieMap(lang).catch(() => ({}));
+    for (const s of need) {
+      const se = sm[s.id];
+      const tot = s.cardCount?.total || s.cardCount?.official;
+      if (!se || !tot) continue;
+      // l'ultima carta dell'espansione: di solito la più bella (oro, illustrazione speciale…)
+      const n = ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(lang) ? String(tot).padStart(3, '0') : String(tot);
+      const first = ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(lang) ? '001' : '1';
+      out.set(s.id, { src: img(`https://assets.tcgdex.net/${lang}/${se}/${s.id}/${n}`) || img(`https://assets.tcgdex.net/${lang}/${se}/${s.id}/${first}`), next: `https://assets.tcgdex.net/${lang}/${se}/${s.id}/${first}`, card: true });
+    }
+  }
+  return out;
+}
+
 async function renderCatalog(force = false) {
   setTitle('Catalogo', false);
   view.innerHTML = `
@@ -1571,12 +1629,13 @@ async function renderCatalog(force = false) {
     return;
   }
   if (state.tab !== 'catalogo' || state.stack.length || state.lang !== lang) return;
-  sets = sets.slice().reverse(); // i più recenti in alto
+  sets = sets.filter((s) => !IS_POCKET(s.id)).reverse(); // i più recenti in alto; niente Pokémon TCG Pocket (gioco digitale)
 
   const ownedBySet = new Map();
   for (const r of owned.values()) if (r.lang === lang) ownedBySet.set(r.setId, (ownedBySet.get(r.setId) || 0) + 1);
 
   const out = $('#out');
+  let logos = new Map(sets.filter((s) => s.logo).map((s) => [s.id, { src: s.logo + '.webp' }]));
   const draw = () => {
     const q = (state.catQ || '').trim().toLowerCase();
     const list = sets.filter((s) => !q || s.name?.toLowerCase().includes(q) || s.id.toLowerCase().includes(q));
@@ -1585,7 +1644,7 @@ async function renderCatalog(force = false) {
       const have = ownedBySet.get(s.id) || 0;
       const tot = s.cardCount?.total || s.cardCount?.official || 0;
       return `<li class="tap" data-id="${esc(s.id)}">
-        <div class="logo mono"><span>${esc(s.id)}</span>${s.logo ? `<img loading="lazy" src="${esc(s.logo)}.webp" alt="" onload="this.parentNode.classList.add('ok')" onerror="this.remove()">` : ''}</div>
+        <div class="logo mono"><span>${esc(s.id)}</span>${(() => { const lg = logos.get(s.id); return lg?.src ? `<img loading="lazy" class="${lg.card ? 'cardthumb' : ''}" src="${esc(lg.src)}"${lg.next ? ` data-next="${esc(lg.next)}"` : ''} alt="">` : ''; })()}</div>
         <div class="grow"><div class="t">${esc(s.name || s.id)}</div><div class="sub">${esc(s.id)}${tot ? ` · ${tot} carte` : ''}</div></div>
         ${have ? `<span class="badge">${have}${tot ? '/' + tot : ''}</span>` : ''}
         ${icon('chev', 'i chev')}
@@ -1597,6 +1656,10 @@ async function renderCatalog(force = false) {
   };
   $('#q').oninput = (e) => { state.catQ = e.target.value; draw(); };
   draw();
+  if (sets.some((s) => !s.logo)) {
+    logos = await setLogos(lang, sets).catch(() => logos);
+    if (document.contains(out) && state.lang === lang) draw();
+  }
 }
 
 async function renderSet(lang, setId, force = false) {
