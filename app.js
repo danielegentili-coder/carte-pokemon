@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 22; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 23; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -67,7 +67,7 @@ async function loadOwned() {
 }
 // Carte salvate senza immagine (o prima delle correzioni): la cerco di nuovo dalla loro espansione
 async function repairImages() {
-  if (localStorage.getItem('imgRepair') === '15') return;
+  if (localStorage.getItem('imgRepair') === '23') return;
   const groups = new Map();
   for (const [store, map] of [['owned', owned], ['wish', wish]]) {
     for (const r of map.values()) {
@@ -92,7 +92,7 @@ async function repairImages() {
       changed = true;
     }
   });
-  localStorage.setItem('imgRepair', '15');
+  localStorage.setItem('imgRepair', '23');
   if (changed && ['collezione', 'wishlist'].includes(state.tab) && !state.stack.length) render();
 }
 // Campi della carta che servono anche alla wishlist
@@ -177,6 +177,7 @@ async function getSet(lang, setId, force = false) {
 // Immagini: TCGdex a volte le tiene in una cartella diversa (sm7.5 → sm75, swsh9tg → swsh9…)
 // o solo in un'altra lingua. Se un indirizzo non va, provo le alternative e mi ricordo quella giusta.
 const IMG_RE = /^https:\/\/assets\.tcgdex\.net\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/;
+const IMG_ALGO = '3'; // cambia quando miglioro la ricerca delle immagini: le vecchie "non trovata" non valgono più
 let imgFix = {};
 try { imgFix = JSON.parse(localStorage.getItem('imgFix') || '{}'); } catch { imgFix = {}; }
 let imgFixT = 0;
@@ -205,7 +206,9 @@ const img = (base, q = 'low') => {
   if (!base) return '';
   let f = imgFix[base];
   if (f && f[0] === '-') {
-    if (Date.now() - Number(f.slice(1)) < 7 * 864e5) return '';
+    // "non trovata": vale una settimana, e solo se decisa con il modo di cercare attuale
+    const [ver, ts] = f.slice(1).split(':');
+    if (ver === IMG_ALGO && Date.now() - Number(ts) < 7 * 864e5) return '';
     f = null;
   }
   return `${f || base}/${q}.webp`;
@@ -234,7 +237,7 @@ document.addEventListener('error', (e) => {
     if (om && ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.itTried) {
       im.dataset.itTried = '1';
       italianTwin(`${om[3]}-${om[4]}`).then((base) => {
-        if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); return showNoImage(im); }
+        if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); return showNoImage(im); }
         im.dataset.alts = JSON.stringify(imgAlternatives(base));
         im.onload = () => { saveImgFix(orig, base); im.onload = null; markImgLang(im, base); };
         im.src = `${base}/${mm[2]}.webp`;
@@ -245,7 +248,7 @@ document.addEventListener('error', (e) => {
     if (om && !['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.rpTried) {
       im.dataset.rpTried = '1';
       reprintTwin(`${om[3]}-${om[4]}`).then((base) => {
-        if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); return showNoImage(im); }
+        if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); return showNoImage(im); }
         const it = base.replace('assets.tcgdex.net/en/', `assets.tcgdex.net/${om[1]}/`);
         im.dataset.alts = JSON.stringify(imgAlternatives(it));
         im.onload = () => { saveImgFix(orig, it); im.onload = null; };
@@ -253,7 +256,7 @@ document.addEventListener('error', (e) => {
       });
       return;
     }
-    if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); // non trovata: riprovo fra una settimana
+    if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); // non trovata: riprovo fra una settimana
   }
   showNoImage(im);
 }, true);
@@ -2097,7 +2100,7 @@ function openCard(rec, card, after) {
       const pend = !custom && faIsPending(m, bl, id);
       const sent = pend && faOv[faKeyOf(m, bl, id)]?.sent;
       const why = (ov != null ? 'Deciso da te · <button class="linkbtn" id="faReset">torna automatico</button>'
-        : m?.r ? `Automatico, dalla rarità: ${esc(groupOf(m.r)?.label || m.r)}` : 'Automatico')
+        : m?.r && m.r !== 'None' ? `Automatico, dalla rarità: ${esc(groupOf(m.r)?.label || m.r)}` : 'Automatico (rarità non indicata)')
         + (pend ? `<br>${sent ? 'Inviata: tra qualche minuto è salvata nell\'app · ' : 'Per ora solo su questo telefono · '}<button class="linkbtn" id="faSend">${sent ? 'invia di nuovo' : 'salva nell\'app'}</button>`
           : !custom && (faShared[faKeyOf(m, bl, id)]) ? '<br>Salvata nell\'app, vale su tutti i telefoni' : '');
       box.innerHTML = `<div class="grow"><b>Full art</b><div class="sub">${why}</div></div>
