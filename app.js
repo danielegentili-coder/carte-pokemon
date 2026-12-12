@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 30; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 31; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
