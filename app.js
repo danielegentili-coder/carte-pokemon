@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 35; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 36; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -198,12 +198,13 @@ function imgAlternatives(base) {
   for (const l of langs) for (const id of ids) for (const n of nums) out.push(`https://assets.tcgdex.net/${l}/${S}/${id}/${n}`);
   return [...new Set(out)].filter((u) => u !== base);
 }
-// Foto di ripiego delle giapponesi già trovate su GitHub (foto-ja.json): si usano subito, senza tentativi
-let fotoJaMap = {};
+// Foto di ripiego delle carte giapponesi, coreane e cinesi già trovate su GitHub (foto.json): si usano subito
+let fotoMaps = {};
 function fotoFor(base) {
   const m = IMG_RE.exec(base || '');
-  if (!m || m[1] !== 'ja') return null;
-  const p = fotoJaMap[`${m[3]}-${m[4]}`] || (/^\d{1,2}$/.test(m[4]) && fotoJaMap[`${m[3]}-${m[4].padStart(3, '0')}`]);
+  const fm = m && fotoMaps[m[1]];
+  if (!fm) return null;
+  const p = fm[`${m[3]}-${m[4]}`] || (/^\d{1,2}$/.test(m[4]) && fm[`${m[3]}-${m[4].padStart(3, '0')}`]);
   return p ? 'https://assets.tcgdex.net/' + p : null;
 }
 const img = (base, q = 'low') => {
@@ -255,9 +256,9 @@ document.addEventListener('error', (e) => {
     if (om && ['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.itTried) {
       im.dataset.itTried = '1';
       const pad = /^\d+$/.test(om[4]) && om[4].length < 3 ? om[4].padStart(3, '0') : null;
-      // prima le foto già trovate ogni giorno su GitHub (foto-ja.json), poi la ricerca sul telefono
-      fotoJa().then((fm) => fm[`${om[3]}-${om[4]}`] || (pad && fm[`${om[3]}-${pad}`]))
-        .then((p) => p ? 'https://assets.tcgdex.net/' + p : italianTwin(`${om[3]}-${om[4]}`).then((b1) => b1 || (pad ? italianTwin(`${om[3]}-${pad}`) : null))).then((base) => {
+      // prima le foto già trovate ogni giorno su GitHub (foto.json), poi la ricerca sul telefono
+      fotoAsia().then(() => fotoFor(orig))
+        .then((p) => p || italianTwin(`${om[3]}-${om[4]}`).then((b1) => b1 || (pad ? italianTwin(`${om[3]}-${pad}`) : null))).then((base) => {
         if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + IMG_ALGO + ':' + Date.now()); return showNoImage(im); }
         im.dataset.alts = JSON.stringify(imgAlternatives(base));
         im.onload = () => { saveImgFix(orig, base); im.onload = null; markImgLang(im, base); };
@@ -304,9 +305,14 @@ function markImgLang(im, url) {
 // La stessa carta in italiano (stesso Pokémon, PS, illustratore e rarità), per le carte giapponesi senza foto
 const twinQueue = [];
 let twinRunning = 0;
-// Foto di ripiego delle giapponesi calcolate ogni giorno da scripts/foto.mjs (ramo "prezzi")
-let fotoJaP = null;
-const fotoJa = () => fotoJaP || (fotoJaP = getRaw('foto-ja.json', 1).then((d) => (fotoJaMap = d?.m || {})).catch(() => { fotoJaP = null; return {}; }));
+// Foto di ripiego calcolate ogni giorno da scripts/foto.mjs (ramo "prezzi"); foto-ja.json è la prima versione, solo giapponese
+let fotoP = null;
+const fotoAsia = () => fotoP || (fotoP = (async () => {
+  const d = await getRaw('foto.json', 1).catch(() => null);
+  if (d?.v === 2) { for (const l of ['ja', 'ko', 'zh-tw', 'zh-cn']) fotoMaps[l] = d[l]?.m || {}; return; }
+  const o = await getRaw('foto-ja.json', 1).catch(() => null);
+  if (o?.m) fotoMaps = { ja: o.m };
+})().catch(() => { fotoP = null; }));
 function italianTwin(jaId) {
   const key = 'twin2:' + jaId;
   const known = localStorage.getItem(key);
@@ -2797,7 +2803,7 @@ function showUpdateBar(v) {
   window.addEventListener('focus', () => checkVersion());
   setInterval(checkVersion, 30 * 60 * 1000);
   // le foto di ripiego delle giapponesi servono già al primo disegno (ma non aspetto più di un secondo e mezzo)
-  await Promise.all([loadOwned(), Promise.race([fotoJa().catch(() => {}), new Promise((r) => setTimeout(r, 1500))])]);
+  await Promise.all([loadOwned(), Promise.race([fotoAsia(), new Promise((r) => setTimeout(r, 1500))])]);
   updateWishDot();
   render();
   repairImages().catch(() => {});
