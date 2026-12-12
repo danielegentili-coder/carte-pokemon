@@ -198,15 +198,46 @@ function setTitle(t, canBack) {
   document.title = t + ' · Le mie carte';
   $('#back').hidden = !canBack;
 }
-$('#back').onclick = () => { state.stack.pop(); render(); };
+/* Navigazione: ogni pagina aperta dentro una scheda è una voce della cronologia,
+   così funzionano il pulsante Indietro, lo swipe dal bordo e il gesto nativo. */
+let pendingTab = null;
+let lastPopAt = 0;
+const scrolls = []; // posizione di scorrimento di ogni livello, da ripristinare tornando indietro
+
+function switchTab(tab) {
+  state.tab = tab;
+  state.stack = [];
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+  render();
+  window.scrollTo(0, 0);
+}
+function goBack() { if (state.stack.length) history.back(); }
+$('#back').onclick = goBack;
+
+window.addEventListener('popstate', (e) => {
+  lastPopAt = Date.now();
+  const dlg = $('#cardDialog');
+  if (dlg.open) dlg.close();
+  const depth = Math.min(e.state?.depth || 0, state.stack.length);
+  state.stack.length = depth;
+  if (pendingTab) { const t = pendingTab; pendingTab = null; switchTab(t); return; }
+  render();
+  restoreScroll(scrolls[depth] || 0);
+});
+function restoreScroll(y) {
+  // le pagine si disegnano in modo asincrono: riprovo finché la pagina è abbastanza lunga
+  let n = 0;
+  const tryIt = () => {
+    if (document.documentElement.scrollHeight - innerHeight >= y || n++ > 20) { window.scrollTo(0, y); return; }
+    setTimeout(tryIt, 25);
+  };
+  tryIt();
+}
 
 document.querySelectorAll('.tabs button').forEach((b) => {
   b.onclick = () => {
-    state.tab = b.dataset.tab;
-    state.stack = [];
-    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
-    render();
-    window.scrollTo(0, 0);
+    if (state.stack.length) { pendingTab = b.dataset.tab; history.go(-state.stack.length); }
+    else switchTab(b.dataset.tab);
   };
 });
 
@@ -215,7 +246,59 @@ function render() {
   if (top) return top();
   ({ collezione: renderCollection, wishlist: renderWishlist, catalogo: renderCatalog, aggiungi: renderManual, backup: renderBackup })[state.tab]();
 }
-function push(fn) { state.stack.push(fn); fn(); window.scrollTo(0, 0); }
+function push(fn) {
+  scrolls[state.stack.length] = window.scrollY;
+  state.stack.push(fn);
+  history.pushState({ depth: state.stack.length }, '');
+  fn();
+  window.scrollTo(0, 0);
+}
+history.replaceState({ depth: 0 }, '');
+
+/* Swipe dal bordo sinistro verso destra = Indietro (la pagina segue il dito) */
+(function edgeSwipe() {
+  const EDGE = 30;
+  let g = null;
+  const layers = () => [$('.top'), view];
+  const move = (x, anim) => {
+    for (const el of layers()) {
+      el.style.transition = anim ? 'transform .25s cubic-bezier(.2,.8,.2,1)' : 'none';
+      el.style.transform = x ? `translateX(${x}px)` : '';
+    }
+  };
+  document.addEventListener('touchstart', (e) => {
+    if (!state.stack.length || $('#cardDialog').open || e.touches.length > 1) return;
+    const t = e.touches[0];
+    if (t.clientX > EDGE) return;
+    g = { x: t.clientX, y: t.clientY, t0: Date.now(), dx: 0, on: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    const t = e.touches[0];
+    const dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.on) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { g = null; return; } // sta scorrendo in verticale
+      if (dx > 8) { g.on = true; document.body.classList.add('swiping'); }
+    }
+    if (g.on) { g.dx = Math.max(0, dx); move(g.dx); e.preventDefault(); }
+  }, { passive: false });
+  const end = (cancel) => {
+    if (!g) return;
+    const cur = g; g = null;
+    document.body.classList.remove('swiping');
+    if (!cur.on) return;
+    const fast = cur.dx / Math.max(1, Date.now() - cur.t0) > 0.5;
+    if (!cancel && (cur.dx > innerWidth * 0.3 || (fast && cur.dx > 40))) {
+      move(innerWidth, true);
+      setTimeout(() => {
+        if (lastPopAt < cur.t0) goBack(); // se il telefono è già tornato indietro da solo non lo rifaccio
+        setTimeout(() => move(0, false), 30);
+      }, 200);
+    } else move(0, true);
+  };
+  document.addEventListener('touchend', () => end(false));
+  document.addEventListener('touchcancel', () => end(true));
+})();
 
 function langChips(current, onPick, withAll) {
   const all = withAll ? [{ code: 'all', flag: '🌏', label: 'Tutte' }, ...LANGS] : LANGS;

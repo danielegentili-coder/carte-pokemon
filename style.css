@@ -87,6 +87,8 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: -.125em;
 .top h1.long { font-size: 27px; }
 .top h1.xlong { font-size: 22px; }
 
+body.swiping { overflow: hidden; }
+body.swiping main, body.swiping .top { box-shadow: -16px 0 30px -18px rgba(0, 0, 0, .35); }
 main { padding: 6px 16px calc(110px + var(--safe-bottom)); max-width: 900px; margin: 0 auto; }
 
 /* ============ Tab bar (pillola flottante) ============ */
