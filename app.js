@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 16; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 17; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -241,6 +241,18 @@ document.addEventListener('error', (e) => {
       });
       return;
     }
+    // ristampa (Collezione Classica, Celebrations…) senza foto: uso la foto della carta originale
+    if (om && !['ja', 'ko', 'zh-tw', 'zh-cn'].includes(om[1]) && !im.dataset.rpTried) {
+      im.dataset.rpTried = '1';
+      reprintTwin(`${om[3]}-${om[4]}`).then((base) => {
+        if (!base) { if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); return showNoImage(im); }
+        const it = base.replace('assets.tcgdex.net/en/', `assets.tcgdex.net/${om[1]}/`);
+        im.dataset.alts = JSON.stringify(imgAlternatives(it));
+        im.onload = () => { saveImgFix(orig, it); im.onload = null; };
+        im.src = `${it}/${mm[2]}.webp`;
+      });
+      return;
+    }
     if (navigator.onLine) saveImgFix(orig, '-' + Date.now()); // non trovata: riprovo fra una settimana
   }
   showNoImage(im);
@@ -273,6 +285,34 @@ function italianTwin(jaId) {
         const { exact } = await findAlternatives('ja', jaId);
         const c = exact.find((x) => x.image) || exact[0];
         if (c) base = c.image ? c.image.replace('assets.tcgdex.net/en/', 'assets.tcgdex.net/it/') : null;
+        localStorage.setItem(key, base || '');
+      } catch { /* rete assente: riprovo un'altra volta */ }
+      res(base);
+    });
+    pumpTwins();
+  });
+}
+// Ristampa: stessa carta (Pokémon o nome, illustratore, PS e attacchi) in un'espansione che ha la foto
+function reprintTwin(enId) {
+  const key = 'reprint:' + enId;
+  const known = localStorage.getItem(key);
+  if (known !== null) return Promise.resolve(known || null);
+  return new Promise((res) => {
+    twinQueue.push(async () => {
+      let base = null;
+      try {
+        const d = await getJSON(`/en/cards/${encodeURIComponent(enId)}`, 30);
+        if (d && d.illustrator) {
+          // i dati delle ristampe a volte omettono un'abilità o scrivono {gx}: basta che PS uguali e mosse contenute
+          const moves = (x) => [...(x.abilities || []), ...(x.attacks || [])].map((a) => String(a.name || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean);
+          const same = (x) => (x.hp || null) === (d.hp || null) && moves(d).every((m) => moves(x).includes(m));
+          const q = (d.dexId && d.dexId.length ? `dexId=eq:${d.dexId[0]}` : `name=eq:${encodeURIComponent(d.name)}`) + `&illustrator=eq:${encodeURIComponent(d.illustrator)}`;
+          const list = ((await getJSON(`/en/cards?${q}`, 30)) || []).filter((c) => c.image && c.id !== enId && !IS_POCKET(c.id));
+          for (const c of list) {
+            const cd = await getJSON(`/en/cards/${encodeURIComponent(c.id)}`, 30).catch(() => null);
+            if (cd && same(cd)) { base = c.image; break; }
+          }
+        }
         localStorage.setItem(key, base || '');
       } catch { /* rete assente: riprovo un'altra volta */ }
       res(base);
