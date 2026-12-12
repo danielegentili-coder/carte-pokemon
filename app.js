@@ -2,6 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
+const APP_VERSION = 12; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -477,7 +478,7 @@ const RARITY_GROUPS = [
   { k: 'rare', label: 'Rara', r: ['Rare'], heavy: true },
   { k: 'uncommon', label: 'Non comune', r: ['Uncommon'], heavy: true },
   { k: 'common', label: 'Comune', r: ['Common'], heavy: true },
-  { k: 'promo', label: 'Promo', r: ['Promo'], heavy: true },
+  { k: 'promo', label: 'Promo', r: ['Promo'] },
 ];
 const R2G = new Map(RARITY_GROUPS.flatMap((g) => g.r.map((r) => [r.toLowerCase(), g])));
 const groupOf = (rarity) => R2G.get(String(rarity || '').toLowerCase()) || null;
@@ -1784,11 +1785,25 @@ function renderBackup() {
       <p class="muted" id="storage">…</p>
       <p class="muted">Svuotando la cache la collezione non viene toccata: si cancellano solo i dati scaricati, che verranno riscaricati quando servono.</p>
       <button class="btn secondary small" id="clearCache" style="margin-top:6px">Svuota cache del catalogo</button>
+    </div>
+    <div class="box">
+      <h2><span class="ic">${icon('refresh')}</span>Versione dell'app</h2>
+      <p class="muted">Stai usando la versione <b style="color:var(--ink)">${APP_VERSION}</b>. <span id="verState"></span></p>
+      <button class="btn secondary small" id="checkUpd">Controlla aggiornamenti</button>
     </div>`;
   $('#exp').onclick = exportBackup;
   $('#impMerge').onclick = () => importBackup(false);
   $('#impReplace').onclick = () => importBackup(true);
   $('#clearCache').onclick = async () => { await idbClear('cache'); toast('Cache svuotata'); renderBackup(); };
+  $('#checkUpd').onclick = async () => {
+    $('#verState').textContent = 'Controllo…';
+    try {
+      const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+      const { v } = await r.json();
+      if (v > APP_VERSION) { $('#verState').textContent = `C'è la versione ${v}: la carico…`; setTimeout(() => location.reload(), 600); }
+      else $('#verState').textContent = 'È la più recente.';
+    } catch { $('#verState').textContent = 'Non riesco a controllare (sei offline?).'; }
+  };
   storageInfo();
 }
 
@@ -1876,6 +1891,31 @@ async function importBackup(replace) {
   renderBackup();
 }
 
+/* ============ Aggiornamenti dell'app ============ */
+let versionCheckAt = 0;
+async function checkVersion() {
+  if (Date.now() - versionCheckAt < 20000) return;
+  versionCheckAt = Date.now();
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const { v } = await r.json();
+    if (!(v > APP_VERSION)) return;
+    // se non stai facendo nulla ricarico subito (una volta sola per versione), altrimenti mostro il pulsante
+    const busy = $('#cardDialog').open || document.activeElement?.matches?.('input, textarea, select');
+    if (!busy && localStorage.getItem('reloadedFor') !== String(v)) { localStorage.setItem('reloadedFor', String(v)); location.reload(); return; }
+    showUpdateBar(v);
+  } catch { /* offline */ }
+}
+function showUpdateBar(v) {
+  if ($('#updBar')) return;
+  const b = document.createElement('div');
+  b.id = 'updBar'; b.className = 'updbar';
+  b.innerHTML = `<span>È disponibile una nuova versione dell'app</span><button class="btn small">Aggiorna</button>`;
+  b.querySelector('button').onclick = () => location.reload();
+  document.body.appendChild(b);
+}
+
 /* ============ Avvio ============ */
 (async function start() {
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -1891,6 +1931,12 @@ async function importBackup(replace) {
       document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
     }).catch(() => {});
   }
+  // Controllo della versione indipendente dal service worker: su iPhone l'app installata non si ricarica mai da sola
+  checkVersion();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+  window.addEventListener('pageshow', () => checkVersion());
+  window.addEventListener('focus', () => checkVersion());
+  setInterval(checkVersion, 30 * 60 * 1000);
   await loadOwned();
   updateWishDot();
   render();

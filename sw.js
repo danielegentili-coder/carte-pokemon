@@ -1,5 +1,5 @@
 // Service worker: app utilizzabile offline e immagini delle carte in cache
-const VERSION = 'v11';
+const VERSION = 'v12';
 const SHELL = `shell-${VERSION}`;
 const IMAGES = 'images-v1';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
@@ -37,6 +37,8 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
+
+  if (url.pathname.endsWith('/version.json')) return; // sempre dalla rete
 
   // File dell'app: rete se c'è (così gli aggiornamenti arrivano), altrimenti cache
   if (url.origin === self.location.origin) {

@@ -425,6 +425,13 @@ details.more summary::-webkit-details-marker { display: none; }
 .tile .pr .fl, .pr-r .fl { font-size: 12px; }
 .list li.off { opacity: .6; }
 
+.updbar {
+  position: fixed; z-index: 40; left: 12px; right: 12px; top: calc(var(--safe-top) + 8px);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--ink); color: var(--bg); border-radius: 16px; padding: 10px 10px 10px 16px;
+  font-size: 14px; font-weight: 600; box-shadow: var(--shadow-lg); animation: toast .3s var(--ease);
+}
+
 /* ============ Toast ============ */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);
