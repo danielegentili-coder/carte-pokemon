@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 25; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 26; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -2108,7 +2108,6 @@ function openCard(rec, card, after) {
   let variants = null;                        // dal catalogo, quando arrivano
   let info = null;
   let chartVid = null;
-  if (!rec.qty && !rec.custom && !wished) vq.std = 1; // tocco su una carta nuova = "ce l'ho"
   const src = rec.photo || img(rec.image || card?.image, 'high');
   const l = langInfo(rec.lang);
   const total = () => Object.values(vq).reduce((a, b) => a + b, 0);
