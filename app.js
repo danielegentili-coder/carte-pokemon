@@ -2,7 +2,7 @@
 
 /* ============ Configurazione ============ */
 const API = 'https://api.tcgdex.net/v2';
-const APP_VERSION = 37; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
+const APP_VERSION = 38; // da aumentare a ogni pubblicazione, insieme a version.json, sw.js e index.html
 const LANGS = [
   { code: 'it', flag: '🇮🇹', label: 'Italiano' },
   { code: 'ja', flag: '🇯🇵', label: 'Giapponese' },
@@ -139,15 +139,33 @@ async function getJSON(path, maxAgeDays = 7, force = false) {
   }
 }
 
+// Espansioni inglesi che non aggiungo all'italiano: carte giganti, campioni, promo varie
+const NO_IT = new Set(['jumbo', 'sp', 'miscp']);
 async function getSets(lang, force) {
-  const sets = await getJSON(`/${lang}/sets`, 1, force); // nuove espansioni: le vedo entro un giorno
-  return Array.isArray(sets) ? sets : [];
+  let sets = await getJSON(`/${lang}/sets`, 1, force); // nuove espansioni: le vedo entro un giorno
+  sets = Array.isArray(sets) ? sets : [];
+  // TCGdex non elenca in italiano alcune espansioni uscite anche in Italia (EX Team Rocket Returns, Legendary Collection…):
+  // le aggiungo dall'elenco inglese, con lo stesso codice
+  if (lang === 'it') {
+    const en = await getJSON('/en/sets', 1, force).catch(() => null);
+    const have = new Set(sets.map((x) => x.id));
+    if (Array.isArray(en)) sets = sets.concat(en.filter((x) => !have.has(x.id) && !NO_IT.has(x.id) && !IS_POCKET(x.id)).map((x) => ({ ...x, fromFb: 'en' })));
+  }
+  return sets;
 }
 
 async function getSet(lang, setId, force = false) {
-  const set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 2, force);
-  const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
   const fb = FALLBACK[lang];
+  let set;
+  try {
+    set = await getJSON(`/${lang}/sets/${encodeURIComponent(setId)}`, 2, force);
+  } catch (e) {
+    // espansione che esiste solo nella lingua di riserva (aggiunta da getSets): stesso codice, carte di quella lingua
+    if (!fb || !/HTTP 404/.test(e.message)) throw e;
+    const other = await getJSON(`/${fb}/sets/${encodeURIComponent(setId)}`, 2, force);
+    set = { ...other, cards: [] };
+  }
+  const cards = (set.cards || []).map((c) => ({ ...c, imageLang: c.image ? lang : null }));
   // espansione senza elenco delle carte in questa lingua (molte italiane vecchie su TCGdex): prendo quello della lingua di riserva
   let fromFb = null;
   if (fb && !cards.length) {
@@ -1676,7 +1694,8 @@ async function renderCatalog(force = false) {
   if (state.tab !== 'catalogo' || state.stack.length || state.lang !== lang) return;
   sets = sets.filter((s) => !IS_POCKET(s.id)).reverse(); // i più recenti in alto; niente Pokémon TCG Pocket (gioco digitale)
   // in ordine di uscita (TCGdex non le elenca in ordine per le lingue asiatiche): date dal ramo "prezzi"
-  const dates = (await getRaw('uscite.json', 1).catch(() => null))?.[lang];
+  const u = await getRaw('uscite.json', 1).catch(() => null);
+  const dates = u?.[lang] && { ...(lang === 'it' ? u.en : null), ...u[lang] }; // le espansioni aggiunte dall'inglese hanno la data inglese
   if (dates) {
     const pos = new Map(sets.map((s, i) => [s.id, i]));
     sets.sort((a, b) => (dates[b.id] || '').localeCompare(dates[a.id] || '') || pos.get(a.id) - pos.get(b.id));

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const API = 'https://api.tcgdex.net/v2';
-const LANGS = ['ja', 'ko', 'zh-tw', 'zh-cn', 'it'];
+const LANGS = ['ja', 'ko', 'zh-tw', 'zh-cn', 'it', 'en']; // en: per le espansioni che TCGdex non elenca in italiano
 const dir = process.argv[2] || '.';
 const getJSON = async (u) => {
   for (let i = 0; i < 4; i++) {
